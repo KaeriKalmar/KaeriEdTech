@@ -6592,6 +6592,66 @@ function _demoAttemptsLeft() {
 // ────────────────────────────────────────────────────────────
 function renderQuiz() {
     // FREE USER: peek only — do NOT consume. Consumption happens on Start.
+    if (!hasFullAccess && !canUseDemo('mcq')) {
+        showAppNotification('Demo limit reached. Unlock Full Access!', 'warning');
+        openPaymentModal();
+        return;
+    }
+
+    // Same entry screen for demo and paid students: Quick Quiz or Custom Quiz.
+    renderMcqEntry();
+}
+
+// ────────────────────────────────────────────────────────────
+// ── MCQ entry screen — Quick Quiz (direct) / Custom Quiz (existing wizard)
+// ────────────────────────────────────────────────────────────
+function renderMcqEntry() {
+    // No questions loaded: let the existing screens show their own empty/retry message.
+    if (!currentMcqData || currentMcqData.length === 0) {
+        renderCustomMcq();
+        return;
+    }
+
+    const container = document.getElementById('quiz-form');
+    container.innerHTML = '';
+    document.getElementById('result').innerHTML = '';
+    currentQuizType = 'mcqEntry';
+    updateProgress(0, 0);
+
+    const attemptsLeft = hasFullAccess ? 0 : _demoAttemptsLeft();
+    const demoNote = hasFullAccess ? ''
+        : '<div style="text-align:center;margin-bottom:16px;color:#ffc107;font-size:0.82em;'
+        + 'background:#0d1b2a;border:1px solid #3e506e;border-radius:6px;padding:8px;">'
+        + '🔒 Demo Mode: <strong>' + attemptsLeft + ' attempt' + (attemptsLeft === 1 ? '' : 's') + '</strong> remaining'
+        + '</div>';
+
+    const cardStyle = 'width:100%;box-sizing:border-box;text-align:left;cursor:pointer;'
+        + 'border-radius:12px;padding:18px 16px;margin:0 0 12px 0;display:block;';
+
+    container.innerHTML = '<div style="max-width:560px;margin:0 auto;">'
+        + _mcqPoolBannerHtml()
+        + '<div style="text-align:center;margin-bottom:20px;">'
+        + '<h2 style="color:white;margin:0 0 4px 0;">📝 MCQ Practice</h2>'
+        + '<p style="color:#a0a8b4;font-size:0.85em;margin:0;">'
+        + currentCourse + ' ' + currentTerm + ' · ' + currentMcqData.length + ' questions</p></div>'
+        + demoNote
+        + '<button type="button" id="mcq-quick-btn" onclick="startQuickMcq()" style="' + cardStyle
+        + 'background:#28a745;border:2px solid #34c759;color:white;">'
+        + '<div style="font-size:1.1em;font-weight:700;">⚡ Quick Quiz</div>'
+        + '<div style="font-size:0.82em;opacity:0.9;margin-top:4px;font-weight:400;">'
+        + 'Start now · 10 random questions</div></button>'
+        + '<button type="button" id="mcq-custom-btn" onclick="renderCustomMcq()" style="' + cardStyle
+        + 'background:#1e2a3a;border:2px solid #2b3a55;color:white;">'
+        + '<div style="font-size:1.1em;font-weight:700;">🎯 Custom Quiz</div>'
+        + '<div style="font-size:0.82em;color:#a0a8b4;margin-top:4px;font-weight:400;">'
+        + 'Choose your units and sub-topics</div></button>'
+        + '<button type="button" onclick="exitQuiz()" class="back-button" '
+        + 'style="width:100%;margin:8px 0 0 0;">⬅️ Back to Menu</button>'
+        + '</div>';
+}
+
+// Custom Quiz = the original, unchanged selection flow.
+function renderCustomMcq() {
     if (!hasFullAccess) {
         if (!canUseDemo('mcq')) {
             showAppNotification('Demo limit reached. Unlock Full Access!', 'warning');
@@ -6601,9 +6661,57 @@ function renderQuiz() {
         renderDemoMcqPicker();
         return;
     }
-
-    // PAID USER: three-screen wizard.
     renderMcqMenu();
+}
+
+// Quick Quiz = 10 random questions from the student's accessible pool,
+// built by the existing quiz engine (same access/demo-charge rules as Start).
+function startQuickMcq() {
+    if (!currentMcqData || currentMcqData.length === 0) {
+        showAppNotification('⚠️ No questions available yet', 'warning');
+        return;
+    }
+
+    // CHARGE POINT — same rule as the demo Start button.
+    if (!hasFullAccess) {
+        if (!canUseDemo('mcq')) {
+            showAppNotification('Demo limit reached. Unlock Full Access!', 'warning');
+            openPaymentModal();
+            return;
+        }
+        consumeDemoAttempt('mcq');
+    }
+
+    const tree = buildMcqTopicIndex(currentMcqData);
+    const quickState = {
+        selectedUnits: new Set(Object.keys(tree)),
+        selectedSubs:  {},
+        count:         10,
+        shuffleQs:     true,
+        shuffleOpts:   true,
+        groupByTopic:  false
+    };
+    Object.keys(tree).forEach(function (u) {
+        quickState.selectedSubs[u] = new Set(Object.keys(tree[u]));
+    });
+    const opts = { shuffleQs: true, shuffleOpts: true, groupByTopic: false };
+
+    const questions = buildMcqQuiz(tree, quickState, opts);
+    if (questions.length === 0) {
+        showAppNotification('⚠️ Could not build quiz', 'warning');
+        return;
+    }
+
+    currentQuizData      = questions;
+    currentQuizType      = 'mcq';
+    currentQuestionIndex = 0;
+    currentScore         = 0;
+    isSubmissionLocked   = false;
+
+    logAnalyticsEvent('quiz_start', 'MCQ QUICK · ' + questions.length + 'Q');
+
+    document.getElementById('result').innerHTML = '';
+    displayMcqQuestion();
 }
 
 // ────────────────────────────────────────────────────────────
@@ -9992,7 +10100,7 @@ function _handleEscapeBack(e) {
 
     switch (currentQuizType) {
         case 'mcq': case 'shortAnswer': case 'essay':
-        case 'mcqMenu': case 'essayMenu': case 'dashboard': case 'documents': case 'videos':
+        case 'mcqEntry': case 'mcqMenu': case 'essayMenu': case 'dashboard': case 'documents': case 'videos':
             e.preventDefault(); exitQuiz(); return;
         case 'mcqDemoUnit':
             e.preventDefault(); exitQuiz(); return;
