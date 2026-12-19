@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.18-pwa1';
+const KAERI_APP_VERSION = '2026.12.19-pwa3';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -11273,7 +11273,7 @@ if (!_IS_SW) (function () {
     const DAY = 86400000;
     const KEY_INSTALL = 'kaeri_pwa_install_snooze';
     const KEY_IOS = 'kaeri_pwa_ios_snooze';
-    const state = { update: false, net: '', install: false, ios: false };
+    const state = { update: false, net: '', install: false, ios: false, help: '' };
     let bar = null, reg = null, deferredPrompt = null, netTimer = 0, lastCheck = Date.now();
 
     function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
@@ -11296,7 +11296,8 @@ if (!_IS_SW) (function () {
             '#kaeri-pwa-bar .kp-btn{flex:none;border:0;border-radius:8px;padding:9px 14px;font:inherit;font-weight:700;cursor:pointer;background:#64ffda;color:#0d1b2a}',
             '#kaeri-pwa-bar .kp-btn.quiet{background:transparent;color:#a0a8b4;font-weight:500}',
             '#kaeri-pwa-bar .kp-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}',
-            '@media (max-width:420px){#kaeri-pwa-bar{flex-wrap:wrap}#kaeri-pwa-bar .kp-msg{flex-basis:100%}}'
+            '@media (max-width:420px){#kaeri-pwa-bar{flex-wrap:wrap}#kaeri-pwa-bar .kp-msg{flex-basis:100%}}',
+            'html.pwa-standalone #pwa-install-btn{display:none!important}'
         ].join('\n');
         document.head.appendChild(s);
     }
@@ -11305,7 +11306,9 @@ if (!_IS_SW) (function () {
         if (!bar) return;
         let view = null;
         const busy = inSession();
-        if (state.update) {
+        if (state.help) {
+            view = { msg: state.help, actions: [{ label: 'Got it', primary: true, run: function () { state.help = ''; render(); } }] };
+        } else if (state.update) {
             view = {
                 msg: busy ? 'A new version of Kaeri is ready. Finish what you are doing, then reload.' : 'A new version of Kaeri is ready.',
                 actions: [
@@ -11394,6 +11397,27 @@ if (!_IS_SW) (function () {
             if (c && c.outcome !== 'accepted') snooze(KEY_INSTALL, 14);
         } catch (e) {}
     }
+    // The "Download the app" button on the home screen. Installs in one tap where the browser allows it;
+    // otherwise shows the few taps this phone needs.
+    function installClick() {
+        if (isStandalone()) return;
+        if (deferredPrompt) { promptInstall(); return; }
+        const ua = navigator.userAgent;
+        let msg;
+        if (/FBAN|FBAV|Instagram|Line\/|; wv\)/i.test(ua) || (isIOS() && !/Safari/i.test(ua))) {
+            msg = 'Open Kaeri in Chrome (or Safari on iPhone) first, then tap Download the app again.';
+        } else if (isIOS()) {
+            msg = 'Tap the Share button, then Add to Home Screen.';
+        } else {
+            msg = 'Open your browser menu (the three dots) and tap Install app or Add to Home screen.';
+        }
+        state.help = msg;
+        render();
+    }
+    function showInstallButton(show) {
+        const b = document.getElementById('pwa-install-btn');
+        if (b) b.style.display = show ? '' : 'none';
+    }
     window.addEventListener('beforeinstallprompt', function (e) {
         e.preventDefault();
         deferredPrompt = e;
@@ -11401,7 +11425,7 @@ if (!_IS_SW) (function () {
         setTimeout(function () { if (deferredPrompt) { state.install = true; render(); } }, 20000);
     });
     window.addEventListener('appinstalled', function () {
-        deferredPrompt = null; state.install = false; state.ios = false; render();
+        deferredPrompt = null; state.install = false; state.ios = false; state.help = ''; showInstallButton(false); render();
     });
 
     // ---- connection ----
@@ -11439,6 +11463,7 @@ if (!_IS_SW) (function () {
         bar.setAttribute('aria-live', 'polite');
         document.body.appendChild(bar);
         document.documentElement.classList.toggle('pwa-standalone', isStandalone());
+        showInstallButton(!isStandalone());
         if (window.MutationObserver) new MutationObserver(render).observe(document.body, { attributes: true, attributeFilter: ['class'] });
         window.addEventListener('offline', function () { onNet(false); });
         window.addEventListener('online', function () { onNet(true); });
@@ -11456,6 +11481,7 @@ if (!_IS_SW) (function () {
         isStandalone: isStandalone,
         canInstall: function () { return !!deferredPrompt; },
         promptInstall: promptInstall,
+        installClick: installClick,
         checkForUpdate: checkUpdate
     };
     const go = function () { try { start(); } catch (e) { console.warn('[PWA] could not start:', e); } };

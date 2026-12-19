@@ -8,12 +8,25 @@
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="#0d1b2a">
   <meta name="application-name" content="Kaeri EdTech">
-  <meta name="kaeri-app-version" content="2026.12.18-pwa1">
+  <meta name="kaeri-app-version" content="2026.12.19-pwa3">
   <link rel="manifest" href="manifest.json">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Kaeri">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <!-- Loading splash: uses the logo already embedded below (--brand-logo), so it paints with the page and needs no extra request -->
+  <style>
+    #kaeri-splash{position:fixed;inset:0;z-index:100010;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:30px;background:#1d2d47;transition:opacity .45s ease,visibility .45s}
+    #kaeri-splash.ks-out{opacity:0;visibility:hidden;pointer-events:none}
+    #kaeri-splash .ks-logo{width:min(36vw,176px);aspect-ratio:1/1;background:var(--brand-logo) center/contain no-repeat;-webkit-mask-image:linear-gradient(to right,transparent,#000 7%,#000 93%,transparent),linear-gradient(to bottom,transparent,#000 7%,#000 93%,transparent);-webkit-mask-composite:source-in;mask-image:linear-gradient(to right,transparent,#000 7%,#000 93%,transparent),linear-gradient(to bottom,transparent,#000 7%,#000 93%,transparent);mask-composite:intersect;animation:ksIn .6s cubic-bezier(.2,.8,.2,1) both,ksPulse 2.4s ease-in-out .6s infinite}
+    #kaeri-splash .ks-bar{width:min(46vw,190px);height:3px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
+    #kaeri-splash .ks-bar i{display:block;height:100%;width:38%;border-radius:3px;background:#64ffda;animation:ksSlide 1.25s ease-in-out infinite}
+    @keyframes ksIn{from{opacity:0;transform:scale(.86)}to{opacity:1;transform:none}}
+    @keyframes ksPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
+    @keyframes ksSlide{0%{transform:translateX(-110%)}100%{transform:translateX(270%)}}
+    @media (prefers-reduced-motion:reduce){#kaeri-splash .ks-logo,#kaeri-splash .ks-bar i{animation:none}#kaeri-splash .ks-bar i{width:100%;opacity:.55}#kaeri-splash{transition-duration:.01ms}}
+  </style>
+  <noscript><style>#kaeri-splash{display:none}</style></noscript>
   <link rel="canonical" href="https://kaerikalmar.github.io/KaeriEdTech/">
   <link rel="icon" href="assets/logo.png" type="image/png">
   <link rel="apple-touch-icon" href="assets/logo.png">
@@ -1834,6 +1847,24 @@
   </style>
 </head>
 <body>
+<div id="kaeri-splash" role="progressbar" aria-label="Loading Kaeri EdTech" aria-busy="true"><div class="ks-logo"></div><div class="ks-bar"><i></i></div></div>
+<script>
+/* Hide the splash when the page has loaded (minimum 600 ms so it never flashes; 1.2 s after the app script has run, or 8 s at the latest). */
+(function () {
+  var s = document.getElementById('kaeri-splash'); if (!s) return;
+  var t0 = Date.now(), done = false;
+  function hide() {
+    if (done) return; done = true;
+    setTimeout(function () {
+      s.classList.add('ks-out'); s.setAttribute('aria-busy', 'false');
+      setTimeout(function () { if (s.parentNode) s.parentNode.removeChild(s); }, 700);
+    }, Math.max(0, 600 - (Date.now() - t0)));
+  }
+  if (document.readyState === 'complete') hide(); else window.addEventListener('load', hide);
+  document.addEventListener('DOMContentLoaded', function () { setTimeout(hide, 1200); });
+  setTimeout(hide, 8000);
+})();
+</script>
   <h1 class="sr-only">Kaeri EdTech: revision quizzes and flashcards for CBU students</h1>
   <p class="sr-only">Kaeri EdTech helps Copperbelt University (CBU) students in Zambia revise with MCQ practice, short-answer questions and flashcards. Courses: BI110 Biology, CS110 Computer Science, LA111 Communication Skills, MA110 Mathematics, PH110 Physics and CH110 Chemistry. Try it free, then unlock full access with mobile money.</p>
   <noscript><p style="padding:16px;color:#fff;">Kaeri EdTech needs JavaScript to run quizzes. Please enable JavaScript in your browser.</p></noscript>
@@ -1907,6 +1938,7 @@
             <span class="cta-sub">School of Mines &amp; Mineral Sciences</span>
           </div>
           <a data-amb-link class="cta-btn cta-outline" href="AMB-PORTAL.html" target="_blank" rel="noopener">🚀 Ambassador Program</a>
+          <button type="button" id="pwa-install-btn" class="cta-btn cta-outline" style="display:none" onclick="window.KaeriPWA && KaeriPWA.installClick()">📲 Download the app</button>
         </div>
 
         <div class="social-row">
