@@ -11,8 +11,15 @@
 // === v1.5 PATCH: reader (voice/speed/pause/replay), pool right/wrong tally + building, ghost functions wired or removed ===
 // === v1.6 PATCH: naturalSort applied to unit and sub-topic ordering ===
 // === v1.7 PATCH: STRICTLY TWO BACKENDS ONLY (Gatekeeper & AMB-PAY) ===
+// === v1.8 PATCH: PWA layer - installable, app-shell cache, offline page, update notice (video worker untouched) ===
 // ============================================================
 
+
+// ── App version (PWA) ───────────────────────────────────────────────────────
+// RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
+// every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
+// changes script.js, and that is what makes browsers notice that a new service worker exists.
+const KAERI_APP_VERSION = '2026.12.18-pwa1';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -228,6 +235,155 @@ if (_IS_SW) {
           }
         });
     })();
+    // ── PWA APP-SHELL LAYER (v1.8) ───────────────────────────────────────────
+    // Adds a versioned app-shell cache, an offline page, and runtime caches for learning content and
+    // CDN libraries. It does NOT touch the video worker above: it never answers /__kvid__/ requests,
+    // never touches 'kaeri-video-chunks-v1' or 'kaeri-doc-chunks-v1', and never caches Gatekeeper,
+    // PAY-AMB or Google Drive traffic (those are other origins and are left to the network).
+    (function () {
+        const SCOPE = self.registration.scope;                 // e.g. https://x.github.io/KaeriEdTech/
+        const BASE_PATH = new URL(SCOPE).pathname;
+        const APP_PREFIX = 'kaeri-app-';
+        const APP_CACHE = APP_PREFIX + KAERI_APP_VERSION;      // app code: replaced on every release
+        const CONTENT_CACHE = 'kaeri-content-v1';              // assets/mcq, assets/terms, assets/flashcards ...: refreshed in the background
+        const VENDOR_CACHE = 'kaeri-vendor-v1';                // KaTeX, pdf.js, SweetAlert2, web fonts
+        const VENDOR_HOSTS = { 'cdn.jsdelivr.net': 1, 'cdnjs.cloudflare.com': 1, 'fonts.googleapis.com': 1, 'fonts.gstatic.com': 1 };
+        const MUST_HAVE = ['index.html', 'script.js'];
+        const SHELL = MUST_HAVE.concat(['offline.html', 'manifest.json', 'assets/logo.png',
+            'assets/icons/icon-192.png', 'assets/icons/icon-512.png', 'assets/icons/icon-maskable-512.png',
+            'ExamCountdown.js', 'ScoreCelebration.js', 'Advanced_SA.js']);
+        const SHELL_SET = {};
+        SHELL.forEach(function (p) { SHELL_SET[p] = 1; });
+        const abs = function (p) { return new URL(p, SCOPE).href; };
+
+        function broadcast(msg) {
+            return self.clients.matchAll({ includeUncontrolled: true, type: 'window' }).then(function (cs) {
+                cs.forEach(function (c) { c.postMessage(msg); });
+            });
+        }
+
+        // Install never fails because of a missing optional file or a weak connection: whatever is not
+        // saved here is simply fetched from the network when it is needed, as before.
+        async function precache() {
+            const cache = await caches.open(APP_CACHE);
+            await Promise.all(SHELL.map(async function (p) {
+                try {
+                    const res = await fetch(new Request(abs(p), { cache: 'reload' }));
+                    if (res && res.ok) await cache.put(abs(p), res);
+                } catch (e) {}
+            }));
+        }
+        self.addEventListener('install', function (event) { event.waitUntil(precache()); });
+
+        // Older app caches are removed only once this version has index.html and script.js saved.
+        self.addEventListener('activate', function (event) {
+            event.waitUntil((async function () {
+                try {
+                    const cur = await caches.open(APP_CACHE);
+                    let complete = true;
+                    for (let i = 0; i < MUST_HAVE.length; i++) { if (!(await cur.match(abs(MUST_HAVE[i])))) complete = false; }
+                    if (complete) {
+                        const keys = await caches.keys();
+                        await Promise.all(keys.filter(function (k) { return k.indexOf(APP_PREFIX) === 0 && k !== APP_CACHE; })
+                            .map(function (k) { return caches.delete(k); }));
+                    }
+                } catch (e) {}
+                try { await broadcast({ type: 'KAERI_SW_ACTIVE', version: KAERI_APP_VERSION }); } catch (e) {}
+            })());
+        });
+
+        // App code: saved copy first, so index.html and script.js always come from the same release.
+        async function shellFirst(req) {
+            const cache = await caches.open(APP_CACHE);
+            const hit = await cache.match(req, { ignoreSearch: true });
+            if (hit) return hit;
+            const res = await fetch(req);
+            if (res && res.ok) { try { await cache.put(req, res.clone()); } catch (e) {} }
+            return res;
+        }
+
+        // Pages: the app itself (also with ?course= / ?ref= links) from the saved copy; any other page from the network.
+        async function navigate(req, url) {
+            const rel = url.pathname.slice(BASE_PATH.length);
+            if (rel === '' || rel === 'index.html') {
+                const cache = await caches.open(APP_CACHE);
+                const hit = await cache.match(abs('index.html'));
+                if (hit) return hit;
+            }
+            try { return await fetch(req); }
+            catch (e) {
+                const off = await caches.match(abs('offline.html'));
+                return off || new Response('You are offline.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+            }
+        }
+
+        // Content and libraries: answer from the saved copy at once, refresh it in the background.
+        // Only 200 responses are saved, so a missing file (404) is never stored and still reaches the page as a 404.
+        async function refresh(event, req, cacheName, cors) {
+            const cache = await caches.open(cacheName);
+            const key = req.url;
+            const hit = await cache.match(key, { ignoreVary: true });
+            // CDN files are re-requested in CORS mode so the saved copy is a normal response, not an opaque one.
+            const network = (async function () {
+                const res = await fetch(cors ? new Request(req.url, { mode: 'cors', credentials: 'omit' }) : req);
+                if (res && res.status === 200) { try { await cache.put(key, res.clone()); } catch (e) {} }
+                return res;
+            })();
+            if (hit) { event.waitUntil(network.catch(function () {})); return hit; }
+            try { return await network; } catch (e) { return Response.error(); }
+        }
+
+        self.addEventListener('fetch', function (event) {
+            const req = event.request;
+            if (req.method !== 'GET' || req.headers.has('range')) return;
+            let url;
+            try { url = new URL(req.url); } catch (e) { return; }
+            if (url.origin === self.location.origin) {
+                if (url.href.indexOf(SCOPE) !== 0) return;                 // other projects on the same github.io origin
+                if (url.pathname.indexOf('/__kvid__/') !== -1) return;     // owned by the video worker above
+                if (req.mode === 'navigate') { event.respondWith(navigate(req, url)); return; }
+                const rel = url.pathname.slice(BASE_PATH.length);
+                if (SHELL_SET[rel]) { event.respondWith(shellFirst(req)); return; }
+                event.respondWith(refresh(event, req, CONTENT_CACHE, false));
+                return;
+            }
+            if (VENDOR_HOSTS[url.hostname]) event.respondWith(refresh(event, req, VENDOR_CACHE, true));
+        });
+
+        // The page that loaded before this worker took control tells us what it already used, so the
+        // second visit can work offline without waiting for a third.
+        function target(href) {
+            try {
+                const u = new URL(href);
+                if (u.origin === self.location.origin) {
+                    if (u.href.indexOf(SCOPE) !== 0 || u.pathname.indexOf('/__kvid__/') !== -1) return null;
+                    const rel = u.pathname.slice(BASE_PATH.length);
+                    if (!rel || /\.html?$/i.test(rel) || SHELL_SET[rel]) return null;
+                    return { name: CONTENT_CACHE, cors: false, url: u.href };
+                }
+                if (VENDOR_HOSTS[u.hostname]) return { name: VENDOR_CACHE, cors: true, url: u.href };
+            } catch (e) {}
+            return null;
+        }
+        async function warm(urls) {
+            for (let i = 0; i < urls.length; i++) {
+                const t = target(urls[i]);
+                if (!t) continue;
+                try {
+                    const cache = await caches.open(t.name);
+                    if (await cache.match(t.url, { ignoreVary: true })) continue;
+                    const res = await fetch(t.cors ? new Request(t.url, { mode: 'cors', credentials: 'omit' }) : t.url);
+                    if (res && res.status === 200) await cache.put(t.url, res);
+                } catch (e) {}
+            }
+        }
+        self.addEventListener('message', function (event) {
+            const d = event.data || {};
+            if (d.type === 'KAERI_WARM' && Array.isArray(d.urls)) event.waitUntil(warm(d.urls.slice(0, 120)));
+            else if (d.type === 'KAERI_GET_VERSION' && event.ports && event.ports[0]) event.ports[0].postMessage({ version: KAERI_APP_VERSION });
+        });
+    })();
+    // ── end PWA APP-SHELL LAYER ──
 }
 
 // --- CONFIGURATION ---
@@ -1400,6 +1556,18 @@ function injectDocViewerHTML() {
             #doc-help .dh-grid { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; align-items:center; }
             #doc-help kbd { background:#1a1a2e; border:1px solid #3e506e; border-bottom-width:2px; border-radius:5px; padding:1px 7px; font:inherit; font-size:.85em; color:#fff; white-space:nowrap; }
             #doc-help .dh-note { color:#7d8797; font-size:.8em; margin-top:10px; }
+
+            /* ---- TRUE FULL SCREEN (desktop / tablet button, F key): no frame, no rounded edges,
+                   header + page controls are overlays that appear on a tap / mouse-to-edge and fade away ---- */
+            #smart-doc-viewer.dv-fs { background:#000; backdrop-filter:none; -webkit-backdrop-filter:none; }
+            #smart-doc-viewer.dv-fs .dv-box { width:100%; height:100%; border-radius:0; border:none; box-shadow:none; background:#000; }
+            #smart-doc-viewer.dv-fs #pdf-canvas-container { position:absolute; top:0; left:0; right:0; bottom:0; height:100%; padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left); gap:6px; background:#111; }
+            #smart-doc-viewer.dv-fs canvas.doc-page { max-width:min(100%, 1280px); box-shadow:none; }
+            #smart-doc-viewer.dv-fs .dv-foot { display:none; }
+            #smart-doc-viewer.dv-fs .dv-head { position:absolute; top:0; left:0; right:0; z-index:8; background:rgba(13,27,42,.94); border-bottom:none; transform:translateY(-130%); transition:transform .2s ease; }
+            #smart-doc-viewer.dv-fs #doc-reader-bar { position:absolute; left:0; right:0; bottom:0; z-index:8; background:rgba(13,27,42,.94) !important; border-top:none !important; transform:translateY(130%); transition:transform .2s ease; }
+            #smart-doc-viewer.dv-fs .dv-box.ui-on .dv-head, #smart-doc-viewer.dv-fs .dv-box.ui-on #doc-reader-bar { transform:none; }
+            #smart-doc-viewer.dv-fs .dv-box:not(.ui-on) #pdf-canvas-container { cursor:none; }
 
             /* ---- No printing while a document is open: the browser prints an empty page ---- */
             @media print {
@@ -2678,6 +2846,13 @@ const _DOC_LANDSCAPE_MQ = '(orientation:landscape) and (max-height:520px)';
 let _docUiTimer = 0, _docFsTried = false;
 
 function _docIsLandscapeFull() { return !!(window.matchMedia && window.matchMedia(_DOC_LANDSCAPE_MQ).matches); }
+// true only when the document viewer ITSELF is the full-screen element (not e.g. a video player inside it)
+function _docViewerIsFs() {
+    const v = document.getElementById('smart-doc-viewer');
+    const fe = document.fullscreenElement || document.webkitFullscreenElement;
+    return !!(v && fe && fe === v);
+}
+function _docIsImmersive() { return _docIsLandscapeFull() || _docViewerIsFs(); }
 
 function _docUiShow(on) {
     const box = document.querySelector('#smart-doc-viewer .dv-box');
@@ -2704,7 +2879,7 @@ function _docBindImmersive() {
         c._kvTap = true;
         // click only fires for a real tap (not a scroll drag)
         c.addEventListener('click', function () {
-            if (!_docIsLandscapeFull()) return;
+            if (!_docIsImmersive()) return;
             const box = document.querySelector('#smart-doc-viewer .dv-box');
             _docUiShow(!(box && box.classList.contains('ui-on')));
             if (!_docFsTried && !_docIsFullscreen()) {      // first tap = a real gesture: hide the browser's own bars too
@@ -2717,7 +2892,7 @@ function _docBindImmersive() {
     [bar, head].forEach(function (el) {
         if (el && !el._kvKeep) {
             el._kvKeep = true;
-            ['click', 'touchstart', 'input'].forEach(function (ev) {
+            ['click', 'touchstart', 'input', 'mousemove'].forEach(function (ev) {
                 el.addEventListener(ev, function () {
                     const box = document.querySelector('#smart-doc-viewer .dv-box');
                     if (box && box.classList.contains('ui-on')) _docUiShow(true);
@@ -2725,6 +2900,16 @@ function _docBindImmersive() {
             });
         }
     });
+    const _vw = document.getElementById('smart-doc-viewer');
+    if (_vw && !_vw._kvEdge) {
+        _vw._kvEdge = true;
+        _vw.addEventListener('mousemove', function (e) {
+            if (!_docViewerIsFs()) return;
+            const box = document.querySelector('#smart-doc-viewer .dv-box');
+            if (!box || box.classList.contains('ui-on')) return;
+            if (e.clientY < 70 || e.clientY > window.innerHeight - 90) _docUiShow(true);
+        }, { passive: true });
+    }
     if (window.matchMedia && !window._kvMqBound) {
         window._kvMqBound = true;
         const mq = window.matchMedia(_DOC_LANDSCAPE_MQ);
@@ -2735,7 +2920,7 @@ function _docBindImmersive() {
         };
         if (mq.addEventListener) mq.addEventListener('change', onChange); else if (mq.addListener) mq.addListener(onChange);
     }
-    if (_docIsLandscapeFull()) _docUiShow(true);
+    if (_docIsImmersive()) _docUiShow(true);
 }
 
 function _docOnResize() {
@@ -2859,7 +3044,12 @@ function _docExitFullscreen() {
 ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (ev) {
     document.addEventListener(ev, function () {
         const b = document.getElementById('dv-fs');
-        if (b) b.textContent = _docIsFullscreen() ? '🗗' : '⛶';
+        const v = document.getElementById('smart-doc-viewer');
+        const fs = _docViewerIsFs();
+        if (b) b.textContent = fs ? '🗗' : '⛶';
+        if (v) v.classList.toggle('dv-fs', fs);
+        if (fs && !_docIsLandscapeFull()) { _docUiShow(true); }   // desktop/tablet: show the controls for a moment, then the page takes over (phones in landscape keep their own tap behaviour)
+        else if (!_docIsLandscapeFull()) { _docUiShow(false); }   // back to the normal framed viewer
     });
 });
 
@@ -2886,6 +3076,7 @@ function closeDocViewer() {
     const viewer = document.getElementById('smart-doc-viewer');
     if (viewer) {
         _docExitFullscreen();
+        viewer.classList.remove('dv-fs');
         document.body.classList.remove('kv-doc-open');
         viewer.style.display = 'none';
         _docRenderId++;   // stop any in-flight PDF render
@@ -3989,8 +4180,11 @@ async function _vidEnsureSW() {
         catch (e1) {
             console.warn('[VIDEO] worker start failed, retrying clean:', e1);
             if (!navigator.onLine) throw e1;
+            // v1.8: remove only THIS app's registration. github.io serves many projects from one origin, and
+            // unregistering everything would also remove the other projects' workers.
+            const myScope = new URL('./', _vidSwUrl()).href;
             const all = await navigator.serviceWorker.getRegistrations();
-            for (let k = 0; k < all.length; k++) { try { await all[k].unregister(); } catch (e) {} }
+            for (let k = 0; k < all.length; k++) { if (all[k].scope !== myScope) continue; try { await all[k].unregister(); } catch (e) {} }
             reg = await _vidRegisterOnce();
         }
         _vidReg = reg;
@@ -9626,6 +9820,10 @@ let ttsRate = (function () {
 let ttsVoiceURI = localStorage.getItem('kaeri_tts_voice') || '';
 let ttsVoices = [];
 let ttsSession = 0;          // bumped on every stop so stale callbacks do nothing
+// Silence between spoken pieces, in ms at 1x speed. It shrinks as the reading speed goes up, and the voice's own
+// start-up delay (measured below) is taken off it, so the gap you hear is about this long on any phone or voice.
+const TTS_PAUSE = { sentence: 260, clause: 120, none: 30, math: 420, para: 520, label: 140 };
+let ttsStartLatency = 0;     // ms between speak() and the first sound, averaged over recent pieces
 let ttsQueue = [];           // chunks still to speak
 let ttsCurrentChunk = '';
 let ttsSpeaking = false;
@@ -9759,21 +9957,24 @@ function _speakNext(session) {
         advanced = true;
         ttsCurrentChunk = '';   // finished: pausing during the gap must not replay this chunk
         if (!ttsQueue.length) { _speakNext(session); return; }   // nothing left: finish straight away
-        setTimeout(function () { _speakNext(session); }, pauseTime);
+        // faster reading = shorter pauses; and the voice's start-up delay already counts as part of the pause
+        const wait = Math.max(0, Math.round(pauseTime / Math.max(0.75, ttsRate) - ttsStartLatency));
+        setTimeout(function () { _speakNext(session); }, wait);
     }
 
     u.onend = function () {
         if (session !== ttsSession) return;
         const lastChar = chunk.trim().slice(-1);
-        let pauseTime = 100;
+        let pauseTime = TTS_PAUSE.none;
         if (isMath) {
-            pauseTime = 700;     // let the maths sink in
+            pauseTime = TTS_PAUSE.math;      // let the maths sink in
         } else if (/[.!?\u2026]/.test(lastChar)) {
-            pauseTime = 500;     // full-stop breathing room
+            pauseTime = TTS_PAUSE.sentence;  // full-stop breathing room
         } else if (/[,;:]/.test(lastChar)) {
-            pauseTime = 250;     // quick breath
+            pauseTime = TTS_PAUSE.clause;    // quick breath
         }
-        if (paraBreak) pauseTime = Math.max(pauseTime, 900);   // heading -> body, paragraph -> paragraph
+        if (/^Page \d+\.?$/.test(chunk)) pauseTime = TTS_PAUSE.label;   // the "Page 9." announcement: straight into the text
+        else if (paraBreak) pauseTime = Math.max(pauseTime, TTS_PAUSE.para);   // heading -> body, paragraph -> paragraph
         advance(pauseTime);
     };
     u.onerror = function (e) {
@@ -9785,6 +9986,12 @@ function _speakNext(session) {
     utterance = u;
     ttsSpeaking = true;
     _syncStripTts();
+    // How long does this voice take to start talking? (online voices can take most of a second)
+    const _t0 = Date.now();
+    u.onstart = function () {
+        const lat = Math.min(900, Date.now() - _t0);
+        ttsStartLatency = ttsStartLatency ? (0.6 * ttsStartLatency + 0.4 * lat) : lat;
+    };
     try { window.speechSynthesis.speak(u); } catch (e) { ttsSpeaking = false; _syncStripTts(); }
 }
 
@@ -11050,4 +11257,207 @@ function _brandLogoImg(px, radius) {
             .catch(function (e) { show('Could not reach the Gatekeeper: ' + e.message + '\n\nApp is calling:\n' + DOCS_SCRIPT_URL); });
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
+})();
+
+
+// ============================================================================
+// === v1.8 PATCH: PWA LAYER (page side) ======================================
+// Registers the worker when the page loads, offers installation, and tells the student when a
+// new version is ready or the device is offline. It never reloads the page by itself, so nobody
+// is interrupted in the middle of a quiz or an exam.
+// Public hook for a future menu button: window.KaeriPWA.promptInstall()
+// ============================================================================
+if (!_IS_SW) (function () {
+    'use strict';
+
+    const DAY = 86400000;
+    const KEY_INSTALL = 'kaeri_pwa_install_snooze';
+    const KEY_IOS = 'kaeri_pwa_ios_snooze';
+    const state = { update: false, net: '', install: false, ios: false };
+    let bar = null, reg = null, deferredPrompt = null, netTimer = 0, lastCheck = Date.now();
+
+    function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+    function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    function snoozed(k) { return Date.now() < (parseInt(lsGet(k), 10) || 0); }
+    function snooze(k, days) { lsSet(k, String(Date.now() + days * DAY)); }
+    function isStandalone() { return !!((window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true); }
+    function inSession() { return !!(document.body && document.body.classList.contains('in-mode')); }
+    function isIOS() { return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+
+    // ---- notice bar (one at a time: update > offline > install > iOS hint) ----
+    function injectCss() {
+        if (document.getElementById('kaeri-pwa-css')) return;
+        const s = document.createElement('style');
+        s.id = 'kaeri-pwa-css';
+        s.textContent = [
+            '#kaeri-pwa-bar{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:9000;box-sizing:border-box;width:min(560px,calc(100% - 24px));display:none;align-items:center;gap:10px;padding:12px 14px;background:#1b263b;color:#e0e6ed;border:1px solid #3e506e;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.45);font:500 14px/1.35 Roboto,system-ui,sans-serif}',
+            '#kaeri-pwa-bar.on{display:flex}',
+            '#kaeri-pwa-bar .kp-msg{flex:1;min-width:0}',
+            '#kaeri-pwa-bar .kp-btn{flex:none;border:0;border-radius:8px;padding:9px 14px;font:inherit;font-weight:700;cursor:pointer;background:#64ffda;color:#0d1b2a}',
+            '#kaeri-pwa-bar .kp-btn.quiet{background:transparent;color:#a0a8b4;font-weight:500}',
+            '#kaeri-pwa-bar .kp-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}',
+            '@media (max-width:420px){#kaeri-pwa-bar{flex-wrap:wrap}#kaeri-pwa-bar .kp-msg{flex-basis:100%}}'
+        ].join('\n');
+        document.head.appendChild(s);
+    }
+
+    function render() {
+        if (!bar) return;
+        let view = null;
+        const busy = inSession();
+        if (state.update) {
+            view = {
+                msg: busy ? 'A new version of Kaeri is ready. Finish what you are doing, then reload.' : 'A new version of Kaeri is ready.',
+                actions: [
+                    { label: 'Later', run: function () { state.update = false; render(); } },
+                    { label: 'Reload', primary: true, run: applyUpdate }
+                ]
+            };
+        } else if (state.net && !busy) {
+            view = { msg: state.net, actions: [] };
+        } else if (state.install && !busy) {
+            view = {
+                msg: 'Install Kaeri on this device to open it like an app.',
+                actions: [
+                    { label: 'Not now', run: function () { snooze(KEY_INSTALL, 14); state.install = false; render(); } },
+                    { label: 'Install', primary: true, run: promptInstall }
+                ]
+            };
+        } else if (state.ios && !busy) {
+            view = {
+                msg: 'To install Kaeri: tap Share, then Add to Home Screen.',
+                actions: [{ label: 'Got it', primary: true, run: function () { snooze(KEY_IOS, 30); state.ios = false; render(); } }]
+            };
+        }
+        bar.textContent = '';
+        if (!view) { bar.classList.remove('on'); return; }
+        const m = document.createElement('div');
+        m.className = 'kp-msg';
+        m.textContent = view.msg;
+        bar.appendChild(m);
+        view.actions.forEach(function (a) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'kp-btn' + (a.primary ? '' : ' quiet');
+            b.textContent = a.label;
+            b.addEventListener('click', a.run);
+            bar.appendChild(b);
+        });
+        bar.classList.add('on');
+    }
+
+    // ---- updates ----
+    function applyUpdate() {
+        if (inSession() && !window.confirm('You are in the middle of a session. Reload now? Progress in this session may be lost.')) return;
+        location.reload();
+    }
+    function checkUpdate() {
+        if (!reg || navigator.onLine === false) return;
+        lastCheck = Date.now();
+        reg.update().catch(function () {});
+    }
+    // Ask the worker that controls this page which release it belongs to; a different one means a newer release is ready.
+    function askVersion() {
+        const c = navigator.serviceWorker.controller;
+        if (!c) return;
+        try {
+            const ch = new MessageChannel();
+            ch.port1.onmessage = function (e) {
+                const v = e.data && e.data.version;
+                if (v && v !== KAERI_APP_VERSION) { state.update = true; render(); }
+            };
+            c.postMessage({ type: 'KAERI_GET_VERSION' }, [ch.port2]);
+        } catch (e) {}
+    }
+    function warmCaches() {
+        const c = navigator.serviceWorker.controller;
+        if (!c || !window.performance || !performance.getEntriesByType) return;
+        try {
+            const origin = location.origin;
+            const urls = performance.getEntriesByType('resource').map(function (r) { return r.name; }).filter(function (n) {
+                return n.indexOf(origin + '/') === 0 || /^https:\/\/(cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)\//.test(n);
+            });
+            c.postMessage({ type: 'KAERI_WARM', urls: urls.slice(0, 120) });
+        } catch (e) {}
+    }
+
+    // ---- install ----
+    async function promptInstall() {
+        if (!deferredPrompt) return;
+        const p = deferredPrompt;
+        deferredPrompt = null;
+        state.install = false;
+        render();
+        try {
+            p.prompt();
+            const c = await p.userChoice;
+            if (c && c.outcome !== 'accepted') snooze(KEY_INSTALL, 14);
+        } catch (e) {}
+    }
+    window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        deferredPrompt = e;
+        if (isStandalone() || snoozed(KEY_INSTALL)) return;
+        setTimeout(function () { if (deferredPrompt) { state.install = true; render(); } }, 20000);
+    });
+    window.addEventListener('appinstalled', function () {
+        deferredPrompt = null; state.install = false; state.ios = false; render();
+    });
+
+    // ---- connection ----
+    function onNet(online) {
+        clearTimeout(netTimer);
+        state.net = online ? 'Back online.' : 'You are offline. Content you have already opened can still work; sign-in, payments and new downloads need internet.';
+        render();
+        netTimer = setTimeout(function () { state.net = ''; render(); }, online ? 2500 : 7000);
+        if (online) checkUpdate();
+    }
+
+    async function register() {
+        try {
+            reg = await navigator.serviceWorker.register(_vidSwUrl(), { updateViaCache: 'none' });
+        } catch (e) { console.warn('[PWA] service worker registration failed:', e); return; }
+        navigator.serviceWorker.addEventListener('message', function (ev) {
+            const d = ev.data || {};
+            if (d.type === 'KAERI_SW_ACTIVE' && d.version && d.version !== KAERI_APP_VERSION) { state.update = true; render(); }
+        });
+        checkUpdate();
+        askVersion();
+        const kick = function () { setTimeout(warmCaches, 3000); };
+        if (navigator.serviceWorker.controller) kick();
+        else navigator.serviceWorker.addEventListener('controllerchange', kick, { once: true });
+        document.addEventListener('visibilitychange', function () {
+            if (document.visibilityState === 'visible' && Date.now() - lastCheck > 15 * 60 * 1000) { checkUpdate(); askVersion(); }
+        });
+    }
+
+    function start() {
+        injectCss();
+        bar = document.createElement('div');
+        bar.id = 'kaeri-pwa-bar';
+        bar.setAttribute('role', 'status');
+        bar.setAttribute('aria-live', 'polite');
+        document.body.appendChild(bar);
+        document.documentElement.classList.toggle('pwa-standalone', isStandalone());
+        if (window.MutationObserver) new MutationObserver(render).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        window.addEventListener('offline', function () { onNet(false); });
+        window.addEventListener('online', function () { onNet(true); });
+        if (navigator.onLine === false) onNet(false);
+        if (isIOS() && !isStandalone() && !snoozed(KEY_IOS)) setTimeout(function () { state.ios = true; render(); }, 25000);
+
+        const m = document.querySelector('meta[name="kaeri-app-version"]');
+        if (m && m.content !== KAERI_APP_VERSION) console.warn('[PWA] index.html is release ' + m.content + ' but script.js is release ' + KAERI_APP_VERSION + '. Change both together.');
+
+        if (('serviceWorker' in navigator) && window.isSecureContext) register();
+    }
+
+    window.KaeriPWA = {
+        version: KAERI_APP_VERSION,
+        isStandalone: isStandalone,
+        canInstall: function () { return !!deferredPrompt; },
+        promptInstall: promptInstall,
+        checkForUpdate: checkUpdate
+    };
+    const go = function () { try { start(); } catch (e) { console.warn('[PWA] could not start:', e); } };
+    if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
 })();
