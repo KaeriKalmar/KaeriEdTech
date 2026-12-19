@@ -8,7 +8,7 @@
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="#0d1b2a">
   <meta name="application-name" content="Kaeri EdTech">
-  <meta name="kaeri-app-version" content="2026.12.19-pwa5">
+  <meta name="kaeri-app-version" content="2026.12.19-pwa6">
   <link rel="manifest" href="manifest.json">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -2097,11 +2097,16 @@
     <div style="font-size:0.9em; color:#a0a8b4; margin-bottom:14px;">Upload your payment screenshot</div>
     <div style="text-align:right;"><button class="btn btn-inline btn-secondary" style="width:auto; padding:8px 20px;">Upload proof →</button></div>
   </div>
+
+  <button type="button" class="cancel-pay-btn" onclick="openPayStatus()" style="margin-top:4px;">📋 Check payment status</button>
 </div>
 
 <!-- ═══ LIPILA FORM ═══ -->
 <div id="lipilaFormView" class="hidden">
-  <button class="cancel-pay-btn" onclick="backToMethodSelector()" style="text-align:left; margin-bottom:12px;">← Back</button>
+  <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
+    <button type="button" class="cancel-pay-btn" onclick="backToMethodSelector()" style="width:auto; text-align:left; margin:0;">← Back</button>
+    <button type="button" class="cancel-pay-btn" onclick="openPayStatus()" style="width:auto; margin:0;">📋 Check status</button>
+  </div>
   <h3 style="color:#72efdd; margin-bottom:8px;">💳 Pay with Mobile Money</h3>
   <p style="color:#a0a8b4; font-size:0.9em; margin-bottom:20px;">You'll get a prompt on your phone to confirm with your PIN.</p>
 
@@ -2199,7 +2204,7 @@
   <h3 style="color:#fff; margin-bottom:8px;">Payment received — code on its way</h3>
   <p style="color:#a0a8b4; margin-bottom:20px;">Your payment was received. Our team is completing your access code right now. You'll get it by email shortly.</p>
   <p style="color:#72efdd; font-weight:700; margin-bottom:20px;">You do NOT need to pay again.</p>
-  <button class="btn btn-secondary" onclick="switchPayTab('status'); closePaymentModal();">Check status later →</button>
+  <button class="btn btn-secondary" onclick="openPayStatus()">Check status later →</button>
   <button class="cancel-pay-btn" onclick="closePaymentModal()">Done</button>
 </div>
 
@@ -2209,7 +2214,7 @@
   <h3 style="color:#fff; margin-bottom:8px;">Payment request expired</h3>
   <p style="color:#a0a8b4; margin-bottom:12px;">We didn't receive a confirmation.</p>
   <p style="color:#ffc107; margin-bottom:20px; font-size:0.9em;">If you confirmed just now, your code will still arrive by email in a few minutes. Check your inbox before trying again — avoid paying twice.</p>
-  <button class="btn" onclick="switchPayTab('status'); closePaymentModal();" style="background:#007bff; margin-bottom:10px;">Check status →</button>
+  <button class="btn" onclick="openPayStatus()" style="background:#007bff; margin-bottom:10px;">Check status →</button>
   <button class="btn btn-secondary" onclick="retryLipila()" style="margin-bottom:10px;">Try again</button>
   <button class="btn btn-secondary" onclick="fallbackToManual()" style="margin-bottom:10px;">Use screenshot upload instead →</button>
   <button class="cancel-pay-btn" onclick="closePaymentModal()">Done</button>
@@ -2337,6 +2342,7 @@
 
       <!-- Tab 2: Check Status -->
       <div id="status-view" class="hidden">
+        <button type="button" id="statusBackBtn" class="cancel-pay-btn" onclick="backToMethodsFromStatus()" style="display:none; text-align:left; margin-top:12px;">← Payment options</button>
         <div style="display: flex; gap: 10px; margin: 15px 0;">
           <input type="email" id="checkEmail" class="pay-input" placeholder="Enter your email address" style="flex:1;">
           <button class="btn" onclick="checkHistory()" style="width:auto; background:#007bff; margin-top:0;">🔍 Check</button>

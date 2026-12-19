@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.19-pwa5';
+const KAERI_APP_VERSION = '2026.12.19-pwa6';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -6691,6 +6691,37 @@ function switchPayTab(tab) {
         tabButtons[1]?.classList.add('active');
         if (statusView) statusView.classList.remove('hidden');
     }
+
+    // "← Payment options" is only useful when the student can choose between mobile money and screenshot upload.
+    var sb = document.getElementById('statusBackBtn');
+    if (sb) sb.style.display = (tab !== 'pay' && window._lipilaCtx && window._lipilaCtx.lipilaEnabled) ? '' : 'none';
+}
+
+/** Opens Check Status from any payment screen, with the student's email filled in when we already know it. */
+function openPayStatus() {
+    switchPayTab('status');
+    var inp = document.getElementById('checkEmail');
+    if (inp && !inp.value) {
+        var ctx = window._lipilaCtx || {};
+        var lip = document.getElementById('lipilaEmail');
+        var known = ctx.email || sessionStorage.getItem('lipila_pending_email') || (lip && lip.value) ||
+                    localStorage.getItem('student_email') || sessionStorage.getItem('student_email') || '';
+        if (known) inp.value = known;
+    }
+}
+
+/** From Check Status back to "How do you want to pay?". */
+function backToMethodsFromStatus() {
+    var statusViewEl = document.getElementById('status-view');
+    var payViewEl = document.getElementById('pay-view');
+    var tabsEl = document.querySelector('.tabs');
+    if (statusViewEl) statusViewEl.classList.add('hidden');
+    if (payViewEl) payViewEl.classList.add('hidden');
+    if (tabsEl) tabsEl.style.display = 'none';
+    var sb = document.getElementById('statusBackBtn');
+    if (sb) sb.style.display = 'none';
+    var sel = document.getElementById('payMethodSelector');
+    if (sel) sel.classList.remove('hidden');
 }
 
 
