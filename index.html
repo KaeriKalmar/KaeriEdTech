@@ -8,7 +8,7 @@
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="#0d1b2a">
   <meta name="application-name" content="Kaeri EdTech">
-  <meta name="kaeri-app-version" content="2026.12.19-pwa3">
+  <meta name="kaeri-app-version" content="2026.12.19-pwa4">
   <link rel="manifest" href="manifest.json">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -18,11 +18,11 @@
   <style>
     #kaeri-splash{position:fixed;inset:0;z-index:100010;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:30px;background:#1d2d47;transition:opacity .45s ease,visibility .45s}
     #kaeri-splash.ks-out{opacity:0;visibility:hidden;pointer-events:none}
-    #kaeri-splash .ks-logo{width:min(36vw,176px);aspect-ratio:1/1;background:var(--brand-logo) center/contain no-repeat;-webkit-mask-image:linear-gradient(to right,transparent,#000 7%,#000 93%,transparent),linear-gradient(to bottom,transparent,#000 7%,#000 93%,transparent);-webkit-mask-composite:source-in;mask-image:linear-gradient(to right,transparent,#000 7%,#000 93%,transparent),linear-gradient(to bottom,transparent,#000 7%,#000 93%,transparent);mask-composite:intersect;animation:ksIn .6s cubic-bezier(.2,.8,.2,1) both,ksPulse 2.4s ease-in-out .6s infinite}
+    #kaeri-splash .ks-logo{width:min(40vw,190px);aspect-ratio:1/1;border-radius:50%;background:var(--brand-logo) center/contain no-repeat;box-shadow:0 0 0 3px rgba(100,255,218,.30),0 0 42px rgba(100,255,218,.14);animation:ksIn .6s cubic-bezier(.2,.8,.2,1) both,ksPulse 1.8s ease-in-out .6s infinite}
     #kaeri-splash .ks-bar{width:min(46vw,190px);height:3px;border-radius:3px;background:rgba(255,255,255,.12);overflow:hidden}
     #kaeri-splash .ks-bar i{display:block;height:100%;width:38%;border-radius:3px;background:#64ffda;animation:ksSlide 1.25s ease-in-out infinite}
-    @keyframes ksIn{from{opacity:0;transform:scale(.86)}to{opacity:1;transform:none}}
-    @keyframes ksPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
+    @keyframes ksIn{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:scale(.94)}}
+    @keyframes ksPulse{0%,100%{transform:scale(.94);box-shadow:0 0 0 3px rgba(100,255,218,.22),0 0 22px rgba(100,255,218,.06)}50%{transform:scale(1.1);box-shadow:0 0 0 3px rgba(100,255,218,.48),0 0 58px rgba(100,255,218,.30)}}
     @keyframes ksSlide{0%{transform:translateX(-110%)}100%{transform:translateX(270%)}}
     @media (prefers-reduced-motion:reduce){#kaeri-splash .ks-logo,#kaeri-splash .ks-bar i{animation:none}#kaeri-splash .ks-bar i{width:100%;opacity:.55}#kaeri-splash{transition-duration:.01ms}}
   </style>
@@ -1849,20 +1849,27 @@
 <body>
 <div id="kaeri-splash" role="progressbar" aria-label="Loading Kaeri EdTech" aria-busy="true"><div class="ks-logo"></div><div class="ks-bar"><i></i></div></div>
 <script>
-/* Hide the splash when the page has loaded (minimum 600 ms so it never flashes; 1.2 s after the app script has run, or 8 s at the latest). */
+/* Loading splash timing.
+   FIRST_MS  : how long the splash stays on a fresh launch (about two zoom cycles), even if the page is ready sooner.
+   REPEAT_MS : how long it stays when the page is reloaded in the same session (for example after tapping Reload on an update).
+   MAX_MS    : safety limit, the splash never blocks the app longer than this. */
 (function () {
+  var FIRST_MS = 3600, REPEAT_MS = 800, MAX_MS = 9000;
   var s = document.getElementById('kaeri-splash'); if (!s) return;
+  var seen = false;
+  try { seen = sessionStorage.getItem('kaeri_splash_seen') === '1'; sessionStorage.setItem('kaeri_splash_seen', '1'); } catch (e) {}
+  var minMs = seen ? REPEAT_MS : FIRST_MS;
   var t0 = Date.now(), done = false;
   function hide() {
     if (done) return; done = true;
     setTimeout(function () {
       s.classList.add('ks-out'); s.setAttribute('aria-busy', 'false');
       setTimeout(function () { if (s.parentNode) s.parentNode.removeChild(s); }, 700);
-    }, Math.max(0, 600 - (Date.now() - t0)));
+    }, Math.max(0, minMs - (Date.now() - t0)));
   }
   if (document.readyState === 'complete') hide(); else window.addEventListener('load', hide);
   document.addEventListener('DOMContentLoaded', function () { setTimeout(hide, 1200); });
-  setTimeout(hide, 8000);
+  setTimeout(hide, MAX_MS);
 })();
 </script>
   <h1 class="sr-only">Kaeri EdTech: revision quizzes and flashcards for CBU students</h1>
