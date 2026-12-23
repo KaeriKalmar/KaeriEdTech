@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.23-pwa31';
+const KAERI_APP_VERSION = '2026.12.23-pwa33';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -2343,8 +2343,26 @@ async function renderOfflineFiles() {
     });
 }
 
+// In-app confirmation for deletes. Resolves true only when the student taps Delete.
+let _deleteAnswer = null;
+function askDelete(title, message) {
+    const m = document.getElementById('delete-modal');
+    if (!m) return Promise.resolve(false);
+    if (_deleteAnswer) _deleteAnswer(false);
+    document.getElementById('delete-title').textContent = title;
+    document.getElementById('delete-message').textContent = message;
+    openOverlay(m);
+    return new Promise(resolve => { _deleteAnswer = resolve; });
+}
+function closeDeleteModal(yes) {
+    closeOverlay(document.getElementById('delete-modal'));
+    const answer = _deleteAnswer;
+    _deleteAnswer = null;
+    if (answer) answer(yes === true);
+}
+
 async function deleteOfflineItem(it) {
-    if (!confirm('Delete "' + it.title + '" from this device?')) return;
+    if (!(await askDelete('Delete this file?', '"' + it.title + '" will be removed from this device.'))) return;
     closeDocViewer();
     let ok = true;
     let db = null;
@@ -2378,7 +2396,7 @@ async function deleteOfflineItem(it) {
 
 /** Remove every saved document and video from this device. Login stays. */
 async function deleteOfflineFiles() {
-    if (!confirm('Delete all saved documents and videos for every course from this device?')) return;
+    if (!(await askDelete('Delete all offline files?', 'Saved documents and videos for every course will be removed from this device.'))) return;
     closeDocViewer();
     const ok = await clearOfflineDocs();
     showAppNotification(ok ? '🗑️ Offline files deleted.' : '⚠️ Some offline files could not be deleted. Please try again.', ok ? 'info' : 'warning', 4000);
@@ -4016,7 +4034,7 @@ function _uvOfferSave(src) {
     const start = async function () {
         chip.disabled = true;
         try {
-            const ok = await src.fillAll((d, c) => { chip.textContent = '⬇ ' + Math.floor((d / c) * 100) + '%'; });
+            const ok = await src.fillAll((d, c) => { chip.textContent = '⬇ Downloading for offline access ' + Math.floor((d / c) * 100) + '%'; });
             if (ok === false) throw new Error('quota');
             chip.textContent = '✅ Saved offline';
             await src.saveMeta();
@@ -4045,7 +4063,7 @@ async function _uvShow(src, title, mimeType) {
     const loaderText = document.getElementById('doc-loader-text');
     try {
         if (kind === 'pdf') {
-            if (loaderText) loaderText.textContent = 'Opening...';
+            if (loaderText) loaderText.textContent = (!src.offlineOnly && src.total <= UV_AUTOSAVE_MAX) ? 'Downloading for offline access...' : 'Opening...';
             let ok = false;
             try { ok = await _uvRenderPdf(src, title); } catch (e) { if (e && (e.name === 'AbortError' || _uvIsDenial(e.reply))) throw e; ok = false; }
             if (!ok && !src.closed) {                    // streaming unavailable: classic full download, still in parts
@@ -4126,7 +4144,20 @@ async function attemptOpenDoc(fileId, title, mimeType) {
         return;
     }
 
-    // ── 3. ONLINE: the Gatekeeper verifies access, identifies the file and (for Office files) converts it ──
+    // ── 3. ONLINE with a full copy on this device: verify access only, then open it. No prepare, no download ──
+    const kept = await _uvSavedInfo(fileId);
+    if ((kept && kept.complete) || await getOfflineDoc(fileId)) {
+        if (stale()) return;
+        const verdict = await _docVerifyOnline(fileId, sessionPayload);
+        if (verdict.aborted || stale()) return;
+        if (verdict.denied) { _denyDocAccess(verdict.denied); return; }
+        if (!verdict.allowed) { closeDocViewer(); showLeaseExpired(); return; }
+        try { if (await openSaved()) return; }
+        catch (e) { console.warn('[VIEWER] saved copy failed, fetching again', e); }
+    }
+    if (stale()) return;
+
+    // ── 4. ONLINE, nothing saved yet: the Gatekeeper verifies, identifies the file and (for Office files) converts it ──
     try {
         _docAbort = new AbortController();
         const ab = _docAbort;
@@ -4167,6 +4198,32 @@ async function attemptOpenDoc(fileId, title, mimeType) {
         console.warn('[VIEWER]', e);
         _uvLastResort(fileId, title, mimeType, (e && e.message) || '');
     }
+}
+
+// Light access check for a saved copy. A network problem falls back to the signed offline lease.
+async function _docVerifyOnline(fileId, sessionPayload) {
+    const lt = document.getElementById('doc-loader-text');
+    if (lt) lt.textContent = 'Verifying access...';
+    const ctl = new AbortController();
+    let timedOut = false;
+    _docAbort = ctl;
+    const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, 8000);
+    try {
+        const res = await fetch(APPS_SCRIPT_URL, {
+            method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'verify_document_access', file_id: fileId, session: sessionPayload }),
+            signal: ctl.signal
+        });
+        const j = await res.json();
+        if (j && j.success) return { allowed: true };
+        const code = j && j.data && j.data.code;
+        if (code === 'SESSION_INVALID' || code === 'SCOPE_DENIED' || /unavailable|not found|denied/i.test((j && j.message) || '')) {
+            return { denied: _uvNorm(j) };
+        }
+    } catch (e) {
+        if (e && e.name === 'AbortError' && !timedOut) return { aborted: true };   // student closed the viewer
+    } finally { clearTimeout(timer); }
+    return { allowed: await _localExpiryValid() };
 }
 
 // Denied / failed: close the viewer, tell the student why, log out if the session is dead
@@ -11740,7 +11797,8 @@ function applyRoute(route) {
     if (currentCourse && currentTerm && document.body.classList.contains('view-course') && qf && qf.innerHTML.trim()) {
         try { history.pushState({ course: currentCourse, term: currentTerm }, '', buildURL({ course: currentCourse, term: currentTerm })); } catch (e) {}
         const exit = document.getElementById('exit-modal');
-        if (typeof overlayStack !== 'undefined' && overlayStack.length > 0) closeOverlay(overlayStack[overlayStack.length - 1].el);
+        if (document.querySelector('#delete-modal.show')) closeDeleteModal(false);
+        else if (typeof overlayStack !== 'undefined' && overlayStack.length > 0) closeOverlay(overlayStack[overlayStack.length - 1].el);
         else if (_docViewerOpen()) closeDocViewer();
         else if (exit && exit.classList.contains('show')) closeExitModal();
         else exitQuiz();
@@ -12209,6 +12267,7 @@ document.addEventListener('DOMContentLoaded', function () {
         else if (m.id === 'referral-modal') skipAmbassadorTracking();
         else if (m.id === 'tts-modal') closeTtsSettings();
         else if (m.id === 'pool-reset-modal') closePoolResetModal();
+        else if (m.id === 'delete-modal') closeDeleteModal(false);
     }
     document.addEventListener('keydown', e => {
         if (e.key !== 'Escape') return;

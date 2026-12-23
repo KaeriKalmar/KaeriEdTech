@@ -8,7 +8,7 @@
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="#0d1b2a">
   <meta name="application-name" content="Kaeri EdTech">
-  <meta name="kaeri-app-version" content="2026.12.23-pwa31">
+  <meta name="kaeri-app-version" content="2026.12.23-pwa33">
   <link rel="manifest" href="manifest.json">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -2559,6 +2559,19 @@
       <div class="r-actions">
         <button type="button" class="r-btn r-cancel" onclick="closeExitModal()">Stay</button>
         <button type="button" class="r-btn r-danger" onclick="confirmExitQuiz()">Leave</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DELETE OFFLINE FILES CONFIRMATION -->
+  <div id="delete-modal" class="r-modal" role="dialog" aria-modal="true" aria-labelledby="delete-title">
+    <div class="r-card sm">
+      <div style="font-size:2.2rem;">🗑️</div>
+      <h3 id="delete-title">Delete this file?</h3>
+      <p id="delete-message" style="color:#a0a8b4; margin:0;"></p>
+      <div class="r-actions">
+        <button type="button" class="r-btn r-cancel" onclick="closeDeleteModal(false)">Cancel</button>
+        <button type="button" class="r-btn r-danger" onclick="closeDeleteModal(true)">Delete</button>
       </div>
     </div>
   </div>
