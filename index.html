@@ -8,7 +8,7 @@
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="#0d1b2a">
   <meta name="application-name" content="Kaeri EdTech">
-  <meta name="kaeri-app-version" content="2026.12.19-pwa6">
+  <meta name="kaeri-app-version" content="2026.12.23-pwa26">
   <link rel="manifest" href="manifest.json">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -574,6 +574,42 @@
     }
     .feedback p { margin: 0 0 10px 0; font-weight: bold; }
     .explanation-box { color: #a0a8b4; font-style: italic; }
+    .explanation-box, .kaeri-table th, .kaeri-table td { text-align: left !important; }
+
+    /* --- TABLES --- */
+    .kaeri-table-wrap { max-width: 100%; overflow-x: auto; margin: 10px 0; border: 1px solid #3e506e; border-radius: 6px; -webkit-overflow-scrolling: touch; }
+    .kaeri-table { width: 100%; border-collapse: collapse; font-style: normal; font-size: 0.95em; line-height: 1.4; }
+    .kaeri-table th, .kaeri-table td { padding: 7px 10px; border-bottom: 1px solid #3e506e; }
+    .kaeri-table th { color: #72efdd; background: #16263d; }
+    .kaeri-table td { color: #e0e6ed; }
+    .kaeri-table tbody tr:last-child td { border-bottom: none; }
+
+    /* Punnett squares */
+    .kp-wrap { margin: 12px 0; }
+    .kp-cross { font-weight: 700; color: #e0e6ed; margin: 0 0 6px; }
+    .kaeri-punnett-grid { width: auto; min-width: 55%; margin: 0 auto; }
+    .kaeri-punnett-grid th, .kaeri-punnett-grid td { text-align: center !important; min-width: 44px; font-weight: 700; }
+    .kaeri-punnett-grid .kp-corner { color: #a0a8b4; }
+    .kaeri-punnett-grid tbody th { color: #72efdd; background: #16263d; border-right: 1px solid #3e506e; }
+    .kaeri-punnett-grid td.kp-cell { color: #fff; letter-spacing: 0.04em; }
+    .kaeri-punnett-grid td.kp-c0, .kp-chip.kp-c0 { background: #166534; }
+    .kaeri-punnett-grid td.kp-c1, .kp-chip.kp-c1 { background: #1e40af; }
+    .kaeri-punnett-grid td.kp-c2, .kp-chip.kp-c2 { background: #9f1239; }
+    .kaeri-punnett-grid td.kp-c3, .kp-chip.kp-c3 { background: #92400e; }
+    .kaeri-punnett-grid td.kp-c4, .kp-chip.kp-c4 { background: #6b21a8; }
+    .kaeri-punnett-grid td.kp-c5, .kp-chip.kp-c5 { background: #115e59; }
+    .kaeri-punnett-grid td.kp-c6, .kp-chip.kp-c6 { background: #9d174d; }
+    .kaeri-punnett-grid td.kp-c7, .kp-chip.kp-c7 { background: #475569; }
+    .kaeri-punnett-grid td.kp-c8, .kp-chip.kp-c8 { background: #3f6212; }
+    .kp-m-allele td.kp-cell { background: #1b263b; }
+    .kp-a1 { color: #72efdd; } .kp-a2 { color: #ffc107; }
+    .kp-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0 0; font-size: 0.85em; color: #a0a8b4; }
+    .kp-chip { display: inline-block; padding: 2px 9px; border-radius: 6px; font-weight: 700; color: #fff; }
+    .kp-key { font-weight: 800; }
+    .kp-ratio { margin: 8px 0 0; color: #e0e6ed; font-weight: 600; }
+    .kp-note { margin: 4px 0 0; font-size: 0.8em; color: #a0a8b4; }
+    .kp-error { margin: 8px 0; padding: 8px 10px; border: 1px dashed #ffc107; border-radius: 6px; color: #ffc107; font-size: 0.85em; }
+    .kp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     #result { 
     margin-top: 20px; 
     padding: 25px; 
@@ -1403,6 +1439,75 @@
   transition: 0.2s;
 }
 .tab-btn.active { background-color: #007bff; color: white; }
+    .pay-status-link { display:flex; align-items:center; justify-content:center; gap:6px; width:100%; box-sizing:border-box; background:#0d1b2a; border:1px solid #3e506e; color:#e0e6ed; padding:12px 14px; border-radius:10px; cursor:pointer; font:inherit; font-weight:500; transition:0.2s; }
+    .pay-status-link:hover, .pay-status-link:focus-visible, .pay-status-link:active { background:#007bff; border-color:#007bff; color:#fff; }
+    .pay-status-link.compact { width:auto; padding:9px 14px; font-size:0.9rem; }
+
+    /* Flashcard progress screens (v1.9) */
+    .fc-wrap { max-width: 560px; margin: 0 auto; }
+    .fc-lead { text-align: center; color: #a0a8b4; margin: 0 0 18px; }
+    .fc-summary { background: #1b263b; border: 1px solid #3e506e; border-radius: 14px; padding: 14px; margin-bottom: 16px; }
+    .fc-stats { display: flex; gap: 8px; margin-bottom: 12px; }
+    .fc-stat { flex: 1; background: #0d1b2a; border-radius: 10px; padding: 10px 6px; text-align: center; }
+    .fc-stat b { display: block; font-size: 1.5em; color: #fff; line-height: 1.2; }
+    .fc-stat span { font-size: 0.78em; color: #a0a8b4; }
+    .fc-stat.due b { color: #ffc107; }
+    .fc-stat.mas b { color: #4cd37b; }
+    .fc-bar { display: flex; height: 8px; background: #3e506e; border-radius: 99px; overflow: hidden; margin-top: 8px; }
+    .fc-bar-m { display: block; background: #28a745; }
+    .fc-bar-l { display: block; background: #72efdd; }
+    .fc-legend { font-size: 0.8em; color: #a0a8b4; margin-top: 6px; }
+    .fc-cta { margin-top: 12px; padding: 13px 14px; background: #28a745; color: #fff; font-weight: 700; text-align: center; border-radius: 10px; cursor: pointer; transition: 0.2s; }
+    .fc-cta:hover, .fc-cta:focus-visible { background: #218838; outline: none; }
+    .fc-caught { margin-top: 12px; padding: 12px; text-align: center; color: #4cd37b; background: rgba(40,167,69,0.12); border-radius: 10px; }
+    .fc-row { display: flex; align-items: center; gap: 12px; background: #1b263b; border: 1px solid #3e506e; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; cursor: pointer; color: #e0e6ed; transition: 0.2s; }
+    .fc-row:hover, .fc-row:focus-visible, .fc-deck:hover, .fc-deck:focus-visible { border-color: #72efdd; outline: none; }
+    .fc-num { flex: none; width: 40px; height: 40px; border-radius: 10px; background: #0d1b2a; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #a0a8b4; }
+    .fc-main { flex: 1; min-width: 0; }
+    .fc-title { font-weight: 700; color: #fff; line-height: 1.25; }
+    .fc-sub { font-size: 0.82em; color: #a0a8b4; margin-top: 3px; }
+    .fc-main .fc-bar { margin-top: 8px; height: 6px; }
+    .fc-badge { flex: none; font-size: 0.78em; font-weight: 700; padding: 4px 10px; border-radius: 99px; white-space: nowrap; }
+    .fc-b-due { background: rgba(255,193,7,0.16); color: #ffc107; }
+    .fc-b-notstarted { background: #2a3a52; color: #b4bcc8; }
+    .fc-b-progress { background: rgba(0,123,255,0.16); color: #5aa9ff; }
+    .fc-b-completed { background: rgba(40,167,69,0.18); color: #4cd37b; }
+    .fc-badges { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .fc-prog { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.82em; color: #a0a8b4; margin-top: 12px; }
+    .fc-prog b { color: #fff; font-size: 1.1em; }
+    .fc-prog + .fc-bar { margin-top: 6px; }
+    .fc-deck { background: #1b263b; border: 1px solid #3e506e; border-radius: 14px; padding: 16px; margin-bottom: 14px; cursor: pointer; color: #e0e6ed; transition: 0.2s; }
+    .fc-deck-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .fc-deck-name { font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: #72efdd; }
+    .fc-big { font-size: 2.2em; font-weight: 800; color: #fff; line-height: 1.1; margin-top: 8px; }
+    .fc-open { margin-top: 12px; padding: 11px; text-align: center; font-weight: 700; color: #0d1b2a; background: #e0e6ed; border-radius: 10px; }
+
+    /* Kaeri compact flashcard navigation: deck and topic pickers only.
+       The actual flashcard study surface (.flashcard/.card-face) is intentionally untouched. */
+    .fc-deck { padding: 11px 12px; margin-bottom: 9px; border-radius: 12px; }
+    .fc-deck-top { gap: 8px; }
+    .fc-deck-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.98rem; }
+    .fc-deck .fc-sub { font-size: 0.76rem; margin-top: 2px; }
+    .fc-deck .fc-big { display: inline-block; font-size: 1.25rem; line-height: 1.15; margin-top: 3px; }
+    .fc-deck .fc-open { margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 0.86rem; }
+    .fc-row { gap: 9px; padding: 9px 10px; margin-bottom: 7px; border-radius: 10px; }
+    .fc-num { width: 32px; height: 32px; border-radius: 8px; font-size: 0.86rem; }
+    .fc-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 0.94rem; }
+    .fc-row .fc-sub { font-size: 0.75rem; line-height: 1.3; }
+    .fc-row .fc-badge { font-size: 0.68rem; padding: 3px 7px; }
+    .fc-row .fc-badges { gap: 3px; }
+    .fc-summary { padding: 10px; margin-bottom: 10px; border-radius: 11px; }
+    .fc-stat { padding: 7px 5px; border-radius: 8px; }
+    .fc-stat b { font-size: 1.25em; }
+    .fc-cta { margin-top: 8px; padding: 9px 11px; border-radius: 8px; font-size: 0.9rem; }
+    @media (max-width: 480px) {
+      .fc-deck { padding: 10px 11px; margin-bottom: 8px; }
+      .fc-deck-name { font-size: 0.92rem; }
+      .fc-deck .fc-open { padding: 8px; min-height: 36px; }
+      .fc-row { padding: 8px 9px; gap: 8px; }
+      .fc-num { width: 30px; height: 30px; }
+      .fc-row .fc-badge { font-size: 0.64rem; padding: 3px 6px; }
+    }
 
 /* Dark Form Inputs */
 .pay-input {
@@ -1844,7 +1949,26 @@
     @media (max-width: 340px) {
       .cta-btn, .course-button { padding-left: 10px; padding-right: 10px; }
     }
-  </style>
+  /* v2.1: full-width titles, status on the meta line */
+.fc-row .fc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
+.fc-row .fc-meta .fc-badges { flex-direction: row; }
+.fc-row .fc-meta .fc-sub { margin: 0; }
+.fc-row { border-left-width: 4px; }
+.fc-row.fc-s-progress { border-left-color: #5aa9ff; }
+.fc-row.fc-s-completed { border-left-color: #4cd37b; }
+.fc-row.fc-s-due { border-left-color: #ffc107; }
+.fc-meter { margin-top: 5px; }
+.fc-row .fc-meter .fc-sub { margin: 0; }
+.fc-row .fc-meter .fc-bar { margin-top: 2px; height: 5px; }
+.fc-m-srs .fc-bar span { display: block; background: #72efdd; }
+.fc-m-read .fc-bar span { display: block; background: #8d99ae; }
+.fc-wrap .fc-deck { padding: 9px 11px; margin-bottom: 7px; }
+.fc-deck .fc-deck-top .fc-badges { flex-direction: row; }
+.fc-deck .fc-badge { font-size: 0.66rem; padding: 2px 7px; }
+.fc-deck-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fc-deck .fc-bar { margin-top: 4px; height: 5px; }
+.fc-go { flex: none; color: #72efdd; font-size: 1.3rem; }
+</style>
 </head>
 <body>
 <div id="kaeri-splash" role="progressbar" aria-label="Loading Kaeri EdTech" aria-busy="true"><div class="ks-logo"></div><div class="ks-bar"><i></i></div></div>
@@ -2098,14 +2222,14 @@
     <div style="text-align:right;"><button class="btn btn-inline btn-secondary" style="width:auto; padding:8px 20px;">Upload proof →</button></div>
   </div>
 
-  <button type="button" class="cancel-pay-btn" onclick="openPayStatus()" style="margin-top:4px;">📋 Check payment status</button>
+  <button type="button" class="pay-status-link" onclick="openPayStatus()">📋 Check Status</button>
 </div>
 
 <!-- ═══ LIPILA FORM ═══ -->
 <div id="lipilaFormView" class="hidden">
   <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
     <button type="button" class="cancel-pay-btn" onclick="backToMethodSelector()" style="width:auto; text-align:left; margin:0;">← Back</button>
-    <button type="button" class="cancel-pay-btn" onclick="openPayStatus()" style="width:auto; margin:0;">📋 Check status</button>
+    <button type="button" class="pay-status-link compact" onclick="openPayStatus()">📋 Check Status</button>
   </div>
   <h3 style="color:#72efdd; margin-bottom:8px;">💳 Pay with Mobile Money</h3>
   <p style="color:#a0a8b4; font-size:0.9em; margin-bottom:20px;">You'll get a prompt on your phone to confirm with your PIN.</p>
@@ -2343,6 +2467,7 @@
       <!-- Tab 2: Check Status -->
       <div id="status-view" class="hidden">
         <button type="button" id="statusBackBtn" class="cancel-pay-btn" onclick="backToMethodsFromStatus()" style="display:none; text-align:left; margin-top:12px;">← Payment options</button>
+        <h3 id="statusTitle" style="display:none; color:#72efdd; text-align:center; margin:8px 0 0;">📋 Check Status</h3>
         <div style="display: flex; gap: 10px; margin: 15px 0;">
           <input type="email" id="checkEmail" class="pay-input" placeholder="Enter your email address" style="flex:1;">
           <button class="btn" onclick="checkHistory()" style="width:auto; background:#007bff; margin-top:0;">🔍 Check</button>

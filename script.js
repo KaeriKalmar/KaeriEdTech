@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.19-pwa6';
+const KAERI_APP_VERSION = '2026.12.23-pwa26';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -721,18 +721,357 @@ function kaeriConvertTables(text, inline, speech) {
         });
         return h + '</tbody></table></div>';
     }
+    function sayCell(c) {
+        // binary strings are read digit by digit, so 0010 is not heard as "ten"
+        return /^[01]{2,}$/.test(c) ? c.split('').join(' ') : c;
+    }
+    function joinSpoken(list) {
+        return list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
+    }
     function tableSpeech(head, rows) {
-        var s = 'Table with ' + head.length + (head.length === 1 ? ' column: ' : ' columns: ') + head.join(', ') + '.';
+        var compare = String(head[0]).toLowerCase() === 'feature';
+        var s = NL + (compare ? 'Here is a comparison of ' + joinSpoken(head.slice(1)) + '.'
+                              : 'Here is a table showing ' + joinSpoken(head) + '.') + NL;
         rows.forEach(function (r, n) {
+            var lead = n === 0 ? 'First' : (n === rows.length - 1 ? 'Finally' : 'Next');
+            if (rows.length === 1) lead = 'There is one row';
             var parts = [];
-            head.forEach(function (hd, k) { parts.push((hd ? hd + ': ' : '') + (r[k] === undefined ? '' : r[k])); });
-            s += NL + 'Row ' + (n + 1) + ': ' + parts.join(', ') + '.';
+            head.forEach(function (hd, k) {
+                var cell = r[k] === undefined ? '' : r[k];
+                if (cell === '' || (compare && k === 0)) return;
+                parts.push(compare ? 'for ' + hd + ', ' + sayCell(cell) : (hd ? hd + ', ' : '') + sayCell(cell));
+            });
+            s += NL + lead + (compare ? ', ' + sayCell(r[0] || '') : '') + ': ' + parts.join('; ') + '.';
         });
+        return s + NL + NL + 'That is the end of the table.' + NL;
+    }
+
+
+    // ── Punnett squares ──────────────────────────────────────────────
+    // Write a cross on a line of its own:
+    //     [punnett Aa x Aa]
+    //     [punnett AaBb x AaBb | colors=phenotype | results=both]
+    //   colors : genotype | phenotype | allele | none      (default: genotype for one gene, phenotype for two)
+    //   results: auto | genotype | phenotype | both | off  (auto = the counts a teacher would put under the square)
+    //   custom colours: AA=#d1fae5  (genotype mode) or A_B_=#d1fae5  (phenotype mode)
+    // A pipe table whose top-left header cell is empty (or x) is drawn as a Punnett square too.
+    // Capital letters are dominant. Each parent gives 2 (one gene) or 4 (two genes) equally likely gamete slots,
+    // so every box is 1 in 4 or 1 in 16 and the counts can be read straight off the grid.
+    // Colour is never the only signal: every box shows its letters, and there is a legend.
+    var PK_UP = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', PK_HEX = '0123456789abcdefABCDEF';
+    function pkIsLetter(c) { return c.length === 1 && (PK_UP.indexOf(c.toUpperCase()) !== -1); }
+    function pkIsCap(c) { return PK_UP.indexOf(c) !== -1; }
+    function pkEsc(s) { return String(s).split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;').split('"').join('&quot;'); }
+    function pkAllLetters(s) { var k; if (!s) return false; for (k = 0; k < s.length; k++) { if (!pkIsLetter(s.charAt(k))) return false; } return true; }
+    function pkParse(tok) {                       // 'Aa' or 'AaBb'  ->  [['A','a'], ['B','b']]   (capital first)
+        var genes = [], k, a, b;
+        if (tok.length !== 2 && tok.length !== 4) return null;
+        for (k = 0; k < tok.length; k += 2) {
+            a = tok.charAt(k); b = tok.charAt(k + 1);
+            if (!pkIsLetter(a) || !pkIsLetter(b) || a.toLowerCase() !== b.toLowerCase()) return null;
+            genes.push(a < b ? [a, b] : [b, a]);
+        }
+        if (genes.length === 2 && genes[0][0].toLowerCase() === genes[1][0].toLowerCase()) return null;
+        return genes;
+    }
+    function pkAlign(g1, g2) {                    // put parent 2's genes in parent 1's order
+        var out = [], k, m, hit;
+        if (g1.length !== g2.length) return null;
+        for (k = 0; k < g1.length; k++) {
+            hit = null;
+            for (m = 0; m < g2.length; m++) { if (g2[m][0].toLowerCase() === g1[k][0].toLowerCase()) hit = g2[m]; }
+            if (!hit) return null;
+            out.push(hit);
+        }
+        return out;
+    }
+    function pkSlots(genes) {
+        var s = [''], k, n;
+        for (k = 0; k < genes.length; k++) {
+            n = [];
+            s.forEach(function (x) { n.push(x + genes[k][0]); n.push(x + genes[k][1]); });
+            s = n;
+        }
         return s;
+    }
+    function pkJoin(col, row, n) {                // one box: letters from both gametes, capital first within each gene
+        var g = '', k, a, b;
+        for (k = 0; k < n; k++) { a = col.charAt(k); b = row.charAt(k); g += (a < b) ? a + b : b + a; }
+        return g;
+    }
+    function pkPheno(geno) {
+        var p = '', k, a;
+        for (k = 0; k < geno.length; k += 2) { a = geno.charAt(k); p += pkIsCap(a) ? a + '_' : a + a; }
+        return p;
+    }
+    function pkCaps(s) { var k, n = 0; for (k = 0; k < s.length; k++) { if (pkIsCap(s.charAt(k))) n++; } return n; }
+    function pkSort(list) {                       // most dominant first, so the same genotype always gets the same colour
+        return list.slice().sort(function (a, b) { return (pkCaps(b) - pkCaps(a)) || (a < b ? -1 : (a > b ? 1 : 0)); });
+    }
+    function pkPhenoSort(list) {
+        function dom(s) { var k, n = 0; for (k = 0; k < s.length; k++) { if (s.charAt(k) === '_') n++; } return n; }
+        return list.slice().sort(function (a, b) { return (dom(b) - dom(a)) || (a < b ? -1 : (a > b ? 1 : 0)); });
+    }
+    function pkPhenoText(key) {
+        var parts = [], k, a;
+        for (k = 0; k < key.length; k += 2) { a = key.charAt(k); parts.push(a + (key.charAt(k + 1) === '_' ? ' dominant' : ' recessive')); }
+        return parts.join(', ');
+    }
+    function pkGcd(a, b) { return b === 0 ? a : pkGcd(b, a % b); }
+    function pkChance(n, t) {
+        var g = pkGcd(n, t), p = Math.round(n / t * 10000) / 100;
+        return (n / g) + '/' + (t / g) + ' (' + p + '%)';
+    }
+    function pkIsHex(v) {
+        var k;
+        if (v.charAt(0) !== '#' || (v.length !== 4 && v.length !== 7)) return false;
+        for (k = 1; k < v.length; k++) { if (PK_HEX.indexOf(v.charAt(k)) === -1) return false; }
+        return true;
+    }
+    function pkInk(hex) {                         // readable text on a custom background
+        var h = hex.length === 4 ? '#' + hex.charAt(1) + hex.charAt(1) + hex.charAt(2) + hex.charAt(2) + hex.charAt(3) + hex.charAt(3) : hex;
+        var r = parseInt(h.substr(1, 2), 16), g = parseInt(h.substr(3, 2), 16), b = parseInt(h.substr(5, 2), 16);
+        return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#111111' : '#ffffff';
+    }
+    function pkOptions(parts) {
+        var o = { mode: '', results: 'auto', custom: {} }, k, p, eq, key, val;
+        for (k = 0; k < parts.length; k++) {
+            p = parts[k].trim(); eq = p.indexOf('=');
+            if (eq < 0) { if (p.toLowerCase() === 'noresults') o.results = 'off'; continue; }
+            key = p.slice(0, eq).trim(); val = p.slice(eq + 1).trim();
+            var lk = key.toLowerCase(), lv = val.toLowerCase();
+            if (lk === 'colors' || lk === 'colours' || lk === 'color' || lk === 'colour') {
+                if (lv.indexOf('geno') === 0) o.mode = 'genotype';
+                else if (lv.indexOf('pheno') === 0) o.mode = 'phenotype';
+                else if (lv.indexOf('allele') === 0) o.mode = 'allele';
+                else if (lv === 'none' || lv === 'neutral' || lv === 'plain' || lv === 'off') o.mode = 'none';
+            } else if (lk === 'results') {
+                if (lv === 'auto' || lv === 'genotype' || lv === 'phenotype' || lv === 'both' || lv === 'off') o.results = lv;
+            } else if (pkIsHex(val)) { o.custom[key] = val; }
+        }
+        return o;
+    }
+
+    // ---- build the cross --------------------------------------------------
+    function pkBuild(p1, p2, opts) {
+        var g1 = pkParse(p1), g2 = g1 ? pkParse(p2) : null;
+        if (!g1 || !g2) return null;
+        g2 = pkAlign(g1, g2);
+        if (!g2) return null;
+        var n = g1.length, cols = pkSlots(g1), rows = pkSlots(g2), cells = [], counts = {}, phenos = {}, r, k, geno, ph;
+        var mode = opts.mode || (n === 1 ? 'genotype' : 'phenotype');
+        for (r = 0; r < rows.length; r++) {
+            cells.push([]);
+            for (k = 0; k < cols.length; k++) {
+                geno = pkJoin(cols[k], rows[r], n); ph = pkPheno(geno);
+                cells[r].push(geno);
+                counts[geno] = (counts[geno] || 0) + 1;
+                phenos[ph] = (phenos[ph] || 0) + 1;
+            }
+        }
+        return { p1: p1, p2: p2, n: n, cols: cols, rows: rows, cells: cells, counts: counts, phenos: phenos,
+                 total: rows.length * cols.length, mode: mode, opts: opts,
+                 gKeys: pkSort(Object.keys(counts)), pKeys: pkPhenoSort(Object.keys(phenos)) };
+    }
+
+    // colour for a box: a palette slot (kp-c0 ... kp-c8) or the author's own colour
+    function pkPaint(c, geno) {
+        var key, list, idx, hex;
+        if (c.mode !== 'genotype' && c.mode !== 'phenotype') return { cls: '', style: '' };
+        key = c.mode === 'genotype' ? geno : pkPheno(geno);
+        list = c.mode === 'genotype' ? c.gKeys : c.pKeys;
+        hex = c.opts.custom[key];
+        if (hex) return { cls: '', style: ' style="background:' + hex + ';color:' + pkInk(hex) + '"' };
+        idx = list.indexOf(key);
+        return { cls: ' kp-c' + (idx % 9), style: '' };
+    }
+    function pkAlleleHtml(c, r, k) {              // letters coloured by which parent gave them
+        var out = '', g, a, b, x, y;
+        for (g = 0; g < c.n; g++) {
+            a = c.cols[k].charAt(g); b = c.rows[r].charAt(g);
+            if (a < b) { x = '<span class="kp-a1">' + a + '</span>'; y = '<span class="kp-a2">' + b + '</span>'; }
+            else if (b < a) { x = '<span class="kp-a2">' + b + '</span>'; y = '<span class="kp-a1">' + a + '</span>'; }
+            else { x = '<span class="kp-a1">' + a + '</span>'; y = '<span class="kp-a2">' + b + '</span>'; }
+            out += x + y;
+        }
+        return out;
+    }
+    function pkLegend(c) {
+        var h = '<div class="kp-legend">', keys, paint;
+        if (c.mode === 'allele') {
+            return h + '<span><span class="kp-a1 kp-key">A</span> from parent 1 (top)</span><span><span class="kp-a2 kp-key">a</span> from parent 2 (side)</span></div>';
+        }
+        if (c.mode !== 'genotype' && c.mode !== 'phenotype') return '';
+        keys = c.mode === 'genotype' ? c.gKeys : c.pKeys;
+        keys.forEach(function (key) {
+            var geno = c.mode === 'genotype' ? key : null, i, probe = key;
+            if (c.mode === 'phenotype') {          // find one box with this phenotype so it is painted like the grid
+                for (i = 0; i < c.gKeys.length; i++) { if (pkPheno(c.gKeys[i]) === key) { probe = c.gKeys[i]; break; } }
+            }
+            paint = pkPaint(c, probe);
+            h += '<span><span class="kp-chip' + paint.cls + '"' + paint.style + '>' + pkEsc(key) + '</span>' +
+                 (c.mode === 'phenotype' ? ' ' + pkEsc(pkPhenoText(key)) : '') + '</span>';
+        });
+        return h + '</div>';
+    }
+
+    function pkResultsHtml(c) {
+        var mode = c.opts.results, h = '', tables = [], lines = [], needNote = (c.mode === 'phenotype');
+        if (mode === 'off') return '';
+        if (mode === 'auto') { if (c.n === 1) { tables = ['g']; lines = ['g', 'p']; } else { tables = ['p']; lines = ['p']; } }
+        else if (mode === 'genotype') { tables = ['g']; lines = ['g']; }
+        else if (mode === 'phenotype') { tables = ['p']; lines = ['p']; }
+        else { tables = ['g', 'p']; lines = ['g', 'p']; }
+        if (tables.indexOf('g') !== -1) {
+            h += tableHtml(['Genotype', 'Count', 'Chance'], ['left', 'center', 'center'],
+                c.gKeys.map(function (k) { return [k, String(c.counts[k]), pkChance(c.counts[k], c.total)]; })
+                    .concat([['Total', String(c.total), '1']]));
+        }
+        if (tables.indexOf('p') !== -1) {
+            h += tableHtml(['Phenotype group', 'Count', 'Chance'], ['left', 'center', 'center'],
+                c.pKeys.map(function (k) { return [k + ' (' + pkPhenoText(k) + ')', String(c.phenos[k]), pkChance(c.phenos[k], c.total)]; })
+                    .concat([['Total', String(c.total), '1']]));
+        }
+        if (lines.indexOf('g') !== -1) {
+            h += '<div class="kp-ratio">Genotype ratio ' + c.gKeys.map(function (k) { return c.counts[k]; }).join(' : ') +
+                 ' (' + c.gKeys.map(pkEsc).join(' : ') + ')</div>';
+        }
+        if (lines.indexOf('p') !== -1) {
+            needNote = true;
+            h += '<div class="kp-ratio">Phenotype ratio ' + c.pKeys.map(function (k) { return c.phenos[k]; }).join(' : ') +
+                 ' (' + c.pKeys.map(pkEsc).join(' : ') + ')</div>';
+        }
+        if (needNote) h += '<div class="kp-note">Phenotype results assume complete dominance (a capital letter is dominant) and independent assortment.</div>';
+        return h;
+    }
+
+    // one grid, used by the [punnett ...] line and by hand-written Punnett tables
+    function pkGridHtml(label, cols, rows, cellFn, mode, legend, results) {
+        var h = '<div class="kp-wrap kp-m-' + mode + '" role="group" aria-label="Punnett square, cross ' + pkEsc(label) + '">';
+        var r, k;
+        if (label) h += '<div class="kp-cross">Cross: ' + pkEsc(label) + '</div>';
+        h += '<div class="kaeri-table-wrap"><table class="kaeri-table kaeri-punnett-grid"><caption class="kp-sr">Punnett square' +
+             (label ? ' for the cross ' + pkEsc(label) : '') + '. Gametes from parent 1 run across the top, from parent 2 down the side.</caption>' +
+             '<thead><tr><th scope="col" class="kp-corner">×</th>';
+        for (k = 0; k < cols.length; k++) h += '<th scope="col" class="kp-gam">' + pkEsc(cols[k]) + '</th>';
+        h += '</tr></thead><tbody>';
+        for (r = 0; r < rows.length; r++) {
+            h += '<tr><th scope="row" class="kp-gam">' + pkEsc(rows[r]) + '</th>';
+            for (k = 0; k < cols.length; k++) h += cellFn(r, k);
+            h += '</tr>';
+        }
+        return h + '</tbody></table></div>' + (legend || '') + (results || '') + '</div>';
+    }
+    function pkHtml(c) {
+        var label = c.p1 + ' × ' + c.p2;
+        var cellFn = function (r, k) {
+            var geno = c.cells[r][k], paint = pkPaint(c, geno);
+            return '<td class="kp-cell' + paint.cls + '"' + paint.style + '>' + (c.mode === 'allele' ? pkAlleleHtml(c, r, k) : geno) + '</td>';
+        };
+        return pkGridHtml(label, c.cols, c.rows, cellFn, c.mode, pkLegend(c), pkResultsHtml(c));
+    }
+
+    // ---- reading aloud ----------------------------------------------------
+    function pkSayGeno(g) {                       // Aa -> "capital A, small A": letters and case are always clear
+        var parts = [], k, ch;
+        if (!pkAllLetters(g)) return g;
+        for (k = 0; k < g.length; k++) { ch = g.charAt(k); parts.push((pkIsCap(ch) ? 'capital ' : 'small ') + ch.toUpperCase()); }
+        return parts.join(', ');
+    }
+    function pkUniq(list) { var o = []; list.forEach(function (x) { if (o.indexOf(x) === -1) o.push(x); }); return o; }
+    function pkOr(list) { return list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' or ' + list[list.length - 1]; }
+    function pkSpeech(c) {
+        var s = NL + 'Punnett square for the cross ' + pkSayGeno(c.p1) + ', times, ' + pkSayGeno(c.p2) + '.' + NL;
+        s += NL + 'Parent 1 can pass on ' + pkOr(pkUniq(c.cols).map(pkSayGeno)) + '. Parent 2 can pass on ' + pkOr(pkUniq(c.rows).map(pkSayGeno)) + '.';
+        if (c.n === 1) {
+            s += NL + NL + 'The four boxes, row by row, are: ' + c.cells.map(function (r) { return r.map(pkSayGeno).join('; '); }).join('; ') + '.';
+            s += NL + 'Genotype counts: ' + c.gKeys.map(function (k) { return pkSayGeno(k) + ', ' + c.counts[k]; }).join('; ') + '.';
+        } else {
+            s += NL + NL + 'The ' + c.total + ' boxes are shown in the table on screen.';
+        }
+        s += NL + 'Phenotype ratio: ' + c.pKeys.map(function (k) { return c.phenos[k]; }).join(' to ') + ', assuming complete dominance.';
+        return s + NL + NL + 'That is the end of the Punnett square.' + NL;
+    }
+
+    // ---- the [punnett ...] line -------------------------------------------
+    function pkLine(line) {
+        var s = line.trim(), body, parts, toks, k, cross, o, c;
+        if (s.length < 9 || s.charAt(0) !== '[' || s.charAt(s.length - 1) !== ']') return null;
+        body = s.slice(1, -1).trim();
+        if (body.toLowerCase().indexOf('punnett') !== 0) return null;
+        body = body.slice(7);
+        while (body.length && (body.charAt(0) === ' ' || body.charAt(0) === ':')) body = body.slice(1);
+        parts = body.split('|');
+        toks = parts[0].split('×').join(' ').split(' ').filter(function (t) {
+            return t !== '' && t !== 'x' && t !== 'X' && t !== '*';
+        });
+        o = pkOptions(parts.slice(1));
+        if (toks.length === 2) { c = pkBuild(toks[0], toks[1], o); if (c) return c; }
+        return { error: parts[0].trim() };
+    }
+    function pkError(e) {
+        return '<div class="kp-error">Punnett square: could not read the cross "' + pkEsc(e.error) + '". Write it like [punnett Aa x Aa].</div>';
+    }
+
+    // ---- a hand-written pipe table with a blank top-left cell --------------
+    function pkManual(head, rows) {
+        // Only a true Punnett square qualifies: gametes are letters, and every box is exactly the combination of its row and column gamete.
+        var k, r, n, norm, labels = [], cols = [], cells = [], genes;
+        var c0 = String(head[0]).trim().toLowerCase();
+        if (head.length < 3 || head.length > 5 || rows.length !== head.length - 1) return null;
+        if (c0 !== '' && c0 !== 'x' && c0 !== '×') return null;
+        n = String(head[1]).length;
+        if (n !== 1 && n !== 2) return null;
+        for (k = 1; k < head.length; k++) { if (!pkAllLetters(head[k]) || head[k].length !== n) return null; cols.push(head[k]); }
+        for (r = 0; r < rows.length; r++) {
+            if (rows[r].length < head.length || !pkAllLetters(rows[r][0]) || rows[r][0].length !== n) return null;
+            labels.push(rows[r][0]); cells.push([]);
+            for (k = 1; k < head.length; k++) {
+                genes = pkParse(String(rows[r][k]));
+                if (!genes) return null;
+                norm = genes.map(function (g) { return g[0] + g[1]; }).join('');
+                if (norm !== pkJoin(cols[k - 1], rows[r][0], n)) return null;
+                cells[r].push(norm);
+            }
+        }
+        return { cols: cols, rows: labels, cells: cells };
+    }
+    function pkManualPaint(m) {                   // genotype colours, most dominant first
+        var distinct = [], r, k;
+        for (r = 0; r < m.cells.length; r++) for (k = 0; k < m.cells[r].length; k++) {
+            if (distinct.indexOf(m.cells[r][k]) === -1) distinct.push(m.cells[r][k]);
+        }
+        return pkSort(distinct);
+    }
+    function pkManualHtml(m) {
+        var keys = pkManualPaint(m), legend = '';
+        var cellFn = function (r, k) {
+            var g = m.cells[r][k], i = keys ? keys.indexOf(g) : -1;
+            return '<td class="kp-cell' + (i >= 0 ? ' kp-c' + (i % 9) : '') + '">' + pkEsc(g) + '</td>';
+        };
+        if (keys) {
+            legend = '<div class="kp-legend">' + keys.map(function (g, i) { return '<span><span class="kp-chip kp-c' + (i % 9) + '">' + pkEsc(g) + '</span></span>'; }).join('') + '</div>';
+        }
+        return pkGridHtml('', m.cols, m.rows, cellFn, keys ? 'genotype' : 'none', legend, '');
+    }
+    function pkManualSpeech(m) {
+        var s = NL + 'Punnett square. Across the top: ' + joinSpoken(m.cols.map(pkSayGeno)) + '. Down the side: ' + joinSpoken(m.rows.map(pkSayGeno)) + '.' + NL;
+        m.rows.forEach(function (lab, r) {
+            s += NL + 'With ' + pkSayGeno(lab) + ': ' + m.cols.map(function (cc, k) { return pkSayGeno(cc) + ' gives ' + pkSayGeno(m.cells[r][k]); }).join('; ') + '.';
+        });
+        return s + NL + NL + 'That is the end of the Punnett square.' + NL;
     }
 
     var i = 0;
     while (i < lines.length) {
+        var pkc = pkLine(lines[i]);
+        if (pkc) {
+            if (out.length && out[out.length - 1].trim() === '') out.pop();
+            out.push(pkc.error !== undefined ? (speech ? '' : pkError(pkc)) : (speech ? pkSpeech(pkc) : pkHtml(pkc)));
+            i++;
+            if (i < lines.length && lines[i].trim() === '') i++;
+            continue;
+        }
         if (isRow(lines[i]) && i + 1 < lines.length && isSep(lines[i + 1])) {
             var head = splitRow(lines[i]), seps = splitRow(lines[i + 1]);
             if (head.length === seps.length) {
@@ -743,7 +1082,8 @@ function kaeriConvertTables(text, inline, speech) {
                 var rows = [], j = i + 2;
                 while (j < lines.length && isRow(lines[j])) { rows.push(splitRow(lines[j])); j++; }
                 if (out.length && out[out.length - 1].trim() === '') out.pop();   // the table brings its own spacing
-                out.push(speech ? tableSpeech(head, rows) : tableHtml(head, aligns, rows));
+                var pkm = pkManual(head, rows);
+                out.push(pkm ? (speech ? pkManualSpeech(pkm) : pkManualHtml(pkm)) : (speech ? tableSpeech(head, rows) : tableHtml(head, aligns, rows)));
                 i = j;
                 if (i < lines.length && lines[i].trim() === '') i++;
                 continue;
@@ -3851,67 +4191,58 @@ function _lockedLibraryHtml(icon, title, count, noun) {
         <div style="text-align:center; margin-top:20px;"><button class="restart-button" onclick="exitQuiz()">⬅ Back to Menu</button></div>`;
 }
 
-async function renderDocuments() {
-    // IMPORTANT: Uses DOCS_SCRIPT_URL (Gatekeeper) to fetch data
+// Library: Course → Term → Category → Documents. category null = the category list.
+// Students always choose a category first.
+function _escCat(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
 
-    // A visit to Videos may have left thumbnails queued on the video pump.
-    // Empty that queue so any leftover Gatekeeper work cannot contend with
-    // the document thumbnails this render is about to fire. In-flight video
-    // requests finish harmlessly on detached <img> elements.
-    _vidThumbQueue.length = 0;
+// The sheet's Category wins. If none arrives (blank cell, or an older Gatekeeper), it is worked out from topic + title.
+function _docCategory(doc) {
+    const set = String(doc.category || '').trim();
+    if (set) return set;
+    const topic = String(doc.topic || '').toUpperCase(), title = String(doc.title || '').toUpperCase();
+    const both = topic + ' | ' + title;
+    if (/OUTLINE|SYLLABUS/.test(both)) return 'Course Outlines';
+    if (/TEXT ?BOOK/.test(both)) return 'Textbooks';
+    if ((/PAST (PAPER|EXAM)|SESSIONAL|DEFERRED|QUIZ|TEST PAPERS|TESTS AND EXAMS|\bEXAM(INATION)?S?\b/.test(both) || /^TESTS? ?\d/.test(topic) || /\bTEST ?(\d|ONE|TWO|THREE)\b/.test(title))
+        && !/STUDY GUIDE|REVISION/.test(both)) return 'Past Papers';
+    if (/\bLAB(ORATORY)?\b|PRACTICAL|FIELD ?WORK|EXPERIMENT/.test(both)) return 'Labs & Practicals';
+    if (/TUTORIAL|ASSIGNMENT|EXERCISE|STUDY QUESTIONS|WORKED EXAMPLE|PROBLEM SET|PRACTICE (QUESTIONS|PROBLEMS|SOLUTIONS)|MULTIPLE-CHOICE|SHORT ANSWER SOLUTIONS/.test(both)) return 'Tutorials & Assignments';
+    return 'Lecture Notes';
+}
 
-    const container = document.getElementById("quiz-form");
-    
-    // Show skeleton grid while loading
-    let skeletonHTML = `
-        <h2 style="text-align:center; margin-bottom:20px;">📚 Loading Library...</h2>
-        <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:15px; padding:20px 0;">
-    `;
-    for(let i=0; i<8; i++) {
-        skeletonHTML += `<div class="skeleton" style="height:180px; background:linear-gradient(90deg, #2b3a55 25%, #3e506e 50%, #2b3a55 75%); background-size:200% 100%; animation:shimmer 1.5s infinite; border-radius:10px;"></div>`;
+// Numbered documents first (lowest SortOrder), then the rest A–Z; "Unit 2" comes before "Unit 10".
+function _docOrder(a, b) {
+    const num = d => String(d.sortOrder ?? '').trim() !== '' && isFinite(Number(d.sortOrder)) ? Number(d.sortOrder) : Number.MAX_SAFE_INTEGER;
+    return (num(a) - num(b)) || String(a.title).localeCompare(String(b.title), undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function _showLibrary(documents, category) {
+    const container = document.getElementById('quiz-form');
+    const counts = new Map();
+    documents.forEach(d => counts.set(_docCategory(d), (counts.get(_docCategory(d)) || 0) + 1));
+    const names = Array.from(counts.keys()).sort((a, b) => a.localeCompare(b));
+
+    if (category === null) {
+        container.innerHTML = `<h2 style="text-align:center; margin-bottom:20px;">📚 ${currentCourse} Library</h2>
+            <div style="display:grid; gap:12px; padding:10px 0;">${names.map((n, i) => `
+                <button type="button" data-cat="${i}" style="display:flex; justify-content:space-between; align-items:center; gap:12px; width:100%; text-align:left; background:#2b3a55; color:#fff; border:1px solid #3e506e; border-radius:10px; padding:16px; font:inherit; font-size:1.05em; font-weight:700; cursor:pointer;">
+                    <span>📁 ${_escCat(n)}</span>
+                    <span style="font-size:0.8em; font-weight:400; color:#c3cad6; white-space:nowrap;">${counts.get(n)} document${counts.get(n) === 1 ? '' : 's'}</span>
+                </button>`).join('')}
+            </div>
+            <div style="text-align:center; margin-top:20px;"><button class="restart-button" onclick="exitQuiz()">⬅ Back to Menu</button></div>`;
+        container.querySelectorAll('[data-cat]').forEach(b => {
+            b.onclick = e => { e.preventDefault(); _showLibrary(documents, names[Number(b.dataset.cat)]); };
+        });
+        return;
     }
-    skeletonHTML += `</div>`;
-    
-    container.innerHTML = skeletonHTML;
-    document.getElementById("result").innerHTML = "";
-    
-    currentQuizType = 'documents'; 
-    updateProgress(0, 0);
 
-    try {
-        // Flattened payload for Gatekeeper
-        const payload = JSON.stringify({
-            action: 'GET_STUDENT_DOCS',
-            course: currentCourse, 
-            term: currentTerm,
-            session: _sessionForDocs()
-        });
-
-        // FETCHING FROM GATEKEEPER URL
-        const response = await fetch(DOCS_SCRIPT_URL, {
-            method: 'POST',
-            redirect: "follow",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: payload
-        });
-        
-        const data = await response.json();
-        const documents = data.documents || (data.data && data.data.documents) || [];
-        const success = data.success || false;
-        const _hid = (data.data && data.data.locked) ? (Number(data.data.count) || 0) : undefined;
-        if (_hid !== undefined) _docsLocked[currentTermKey] = _hid; else delete _docsLocked[currentTermKey];
-        if (success) { _docsCache[currentTermKey] = documents; applyModeAvailability(); }
-        if (success && _hid > 0) {   // the server hides the list from free users: show the count, not the files
-            container.innerHTML = _lockedLibraryHtml('📚', currentCourse + ' Library', _hid, 'document');
-            return;
-        }
-        
-        if (!success || documents.length === 0) {
-            container.innerHTML = `<div style="text-align:center; padding:30px;"><h3>📂 Library Empty</h3><p>No active documents found.</p><button class="restart-button" onclick="exitQuiz()">Back to Menu</button></div>`;
-            return;
-        }
+    const shown = documents.filter(d => _docCategory(d) === category).sort(_docOrder);
 
         let html = `<h2 style="text-align:center; margin-bottom:20px;">📚 ${currentCourse} Library</h2>`;
+        if (category !== null) html += `<h3 style="text-align:center; margin:-10px 0 20px;">${_escCat(category)}</h3>`;
         
         // Add status banner for free users
         if (!hasFullAccess) {
@@ -3924,7 +4255,7 @@ async function renderDocuments() {
         
         html += `<div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:15px; padding:20px 0;">`;
 
-        documents.forEach(doc => {
+        shown.forEach(doc => {
     const shortDesc = doc.description ? (doc.description.length > 80 ? doc.description.substring(0, 80) + '...' : doc.description) : '';
     
     // ── Clean label + fallback icon from the file's MIME type ──
@@ -3964,8 +4295,70 @@ async function renderDocuments() {
     </div>`;
 });
         html += `</div>`;
+        if (category !== null) html += `<div style="text-align:center; margin-top:20px;"><button type="button" class="restart-button" data-cat-back>⬅ All categories</button></div>`;
         html += `<div style="text-align:center; margin-top:20px;"><button class="restart-button" onclick="exitQuiz()">⬅ Back to Menu</button></div>`;
         container.innerHTML = html;
+        const back = container.querySelector('[data-cat-back]');
+        if (back) back.onclick = () => _showLibrary(documents, null);
+}
+
+async function renderDocuments() {
+    // IMPORTANT: Uses DOCS_SCRIPT_URL (Gatekeeper) to fetch data
+
+    // A visit to Videos may have left thumbnails queued on the video pump.
+    // Empty that queue so any leftover Gatekeeper work cannot contend with
+    // the document thumbnails this render is about to fire. In-flight video
+    // requests finish harmlessly on detached <img> elements.
+    _vidThumbQueue.length = 0;
+
+    const container = document.getElementById("quiz-form");
+    
+    // Placeholders shaped like the category buttons that replace them
+    const skeletonRow = '<div class="skeleton" style="height:56px; background:linear-gradient(90deg, #2b3a55 25%, #3e506e 50%, #2b3a55 75%); background-size:200% 100%; animation:shimmer 1.5s infinite; border-radius:10px;"></div>';
+    const skeletonHTML = `
+        <h2 style="text-align:center; margin-bottom:20px;">📚 Loading Library...</h2>
+        <div style="display:grid; gap:12px; padding:10px 0;">${skeletonRow.repeat(5)}</div>`;
+
+    container.innerHTML = skeletonHTML;
+    document.getElementById("result").innerHTML = "";
+    
+    currentQuizType = 'documents'; 
+    updateProgress(0, 0);
+
+    try {
+        // Flattened payload for Gatekeeper
+        const payload = JSON.stringify({
+            action: 'GET_STUDENT_DOCS',
+            course: currentCourse, 
+            term: currentTerm,
+            session: _sessionForDocs()
+        });
+
+        // FETCHING FROM GATEKEEPER URL
+        const response = await fetch(DOCS_SCRIPT_URL, {
+            method: 'POST',
+            redirect: "follow",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: payload
+        });
+        
+        const data = await response.json();
+        const documents = data.documents || (data.data && data.data.documents) || [];
+        const success = data.success || false;
+        const _hid = (data.data && data.data.locked) ? (Number(data.data.count) || 0) : undefined;
+        if (_hid !== undefined) _docsLocked[currentTermKey] = _hid; else delete _docsLocked[currentTermKey];
+        if (success) { _docsCache[currentTermKey] = documents; applyModeAvailability(); }
+        if (success && _hid > 0) {   // the server hides the list from free users: show the count, not the files
+            container.innerHTML = _lockedLibraryHtml('📚', currentCourse + ' Library', _hid, 'document');
+            return;
+        }
+        
+        if (!success || documents.length === 0) {
+            container.innerHTML = `<div style="text-align:center; padding:30px;"><h3>📂 Library Empty</h3><p>No active documents found.</p><button class="restart-button" onclick="exitQuiz()">Back to Menu</button></div>`;
+            return;
+        }
+
+        _showLibrary(documents, null);
 
     } catch (e) {
         container.innerHTML = `<div style="text-align:center; padding:20px; color:#dc3545;"><h3>⚠️ Connection Error</h3><p>Could not load library.</p><button class="restart-button" onclick="renderDocuments()">Try Again</button></div>`;
@@ -6671,6 +7064,10 @@ function switchPayTab(tab) {
     const tabButtons = document.querySelectorAll('.tab-btn');
     const tabsContainer = document.querySelector('.tabs');
 
+    // The standalone heading belongs only to Check Status opened from the mobile money screens (see openPayStatus)
+    var statusTitleEl = document.getElementById('statusTitle');
+    if (statusTitleEl) statusTitleEl.style.display = 'none';
+
     // Hide any visible Lipila screens when switching to a tab view
     ['payMethodSelector','lipilaFormView','lipilaPinWaiting','lipilaSuccess','lipilaFailed','lipilaHeld','lipilaExpired'].forEach(function(id){
         var el = document.getElementById(id);
@@ -6697,9 +7094,17 @@ function switchPayTab(tab) {
     if (sb) sb.style.display = (tab !== 'pay' && window._lipilaCtx && window._lipilaCtx.lipilaEnabled) ? '' : 'none';
 }
 
-/** Opens Check Status from any payment screen, with the student's email filled in when we already know it. */
+/** Check Status for the mobile money screens. It is its own screen: no Submit Payment / Check Status tabs
+ *  (those belong to the manual screenshot flow), just a heading, a way back, and the email lookup.
+ *  The student's email is filled in when we already know it. */
 function openPayStatus() {
     switchPayTab('status');
+    var tabsEl = document.querySelector('.tabs');
+    if (tabsEl) tabsEl.style.display = 'none';
+    var title = document.getElementById('statusTitle');
+    if (title) title.style.display = '';
+    var back = document.getElementById('statusBackBtn');
+    if (back) back.style.display = '';
     var inp = document.getElementById('checkEmail');
     if (inp && !inp.value) {
         var ctx = window._lipilaCtx || {};
@@ -6720,6 +7125,8 @@ function backToMethodsFromStatus() {
     if (tabsEl) tabsEl.style.display = 'none';
     var sb = document.getElementById('statusBackBtn');
     if (sb) sb.style.display = 'none';
+    var stt = document.getElementById('statusTitle');
+    if (stt) stt.style.display = 'none';
     var sel = document.getElementById('payMethodSelector');
     if (sel) sel.classList.remove('hidden');
 }
@@ -7088,6 +7495,10 @@ function renderDemoSubPicker(unit) {
         + 'background:#0d1b2a;border:1px solid #3e506e;border-radius:6px;padding:8px;">'
         + '🔒 Demo Mode: <strong>' + attemptsLeft + ' attempt' + (attemptsLeft === 1 ? '' : 's') + '</strong> remaining'
         + '</div>'
+        + '<div style="display:flex;gap:8px;margin:0 0 12px 0;">'
+        + '<button type="button" onclick="demoSelectAllSubs(true)" style="flex:1;background:#2b3a55;color:#72efdd;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✓ All</button>'
+        + '<button type="button" onclick="demoSelectAllSubs(false)" style="flex:1;background:#2b3a55;color:#a0a8b4;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✗ None</button>'
+        + '</div>'
         + '<div id="demo-mcq-sub-list">';
 
     subs.forEach(function (sub) {
@@ -7111,10 +7522,6 @@ function renderDemoSubPicker(unit) {
     });
 
     html += '</div>'
-        + '<div style="display:flex;gap:8px;margin:14px 0;">'
-        + '<button type="button" onclick="demoSelectAllSubs(true)" style="flex:1;background:#2b3a55;color:#72efdd;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✓ All</button>'
-        + '<button type="button" onclick="demoSelectAllSubs(false)" style="flex:1;background:#2b3a55;color:#a0a8b4;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✗ None</button>'
-        + '</div>'
         + '<div id="demo-mcq-summary" style="background:#0d1b2a;border:1px solid #3e506e;'
             + 'border-radius:8px;padding:12px;text-align:center;color:#a0a8b4;font-size:0.88em;'
             + 'margin:16px 0;"></div>'
@@ -7310,13 +7717,22 @@ function renderMcqMenu() {
         });
     }
 
+    mcqMenuNormalize();                 // a unit with no sub-topics is not selected
+    mcqSetupState.menuUnits = units;    // row i of the list is units[i]
+
     let html = '<div style="max-width:560px;margin:0 auto;">'
         + _mcqPoolBannerHtml()
         + '<div style="text-align:center;margin-bottom:22px;">'
         + '<h2 style="color:white;margin:0 0 4px 0;">📚 Select Main Topic</h2>'
         + '<p style="color:#a0a8b4;font-size:0.85em;margin:0;">'
         + currentCourse + ' ' + currentTerm + ' · ' + currentMcqData.length + ' questions · ' + units.length + ' units'
-        + '</p></div><div id="mcq-unit-list">';
+        + '</p></div>'
+        + '<div style="display:flex;gap:8px;margin:0 0 10px 0;">'
+        + '<button type="button" onclick="mcqMenuSelectAllUnits(true)" style="flex:1;background:#2b3a55;color:#72efdd;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✓ All</button>'
+        + '<button type="button" onclick="mcqMenuSelectAllUnits(false)" style="flex:1;background:#2b3a55;color:#a0a8b4;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✗ None</button>'
+        + '</div>'
+        + '<div id="mcq-menu-summary" style="background:#0d1b2a;border:1px solid #3e506e;border-radius:8px;padding:12px;text-align:center;color:#a0a8b4;font-size:0.88em;margin-bottom:14px;"></div>'
+        + '<div id="mcq-unit-list">';
 
     units.forEach(function (u) {
         const subs = Object.keys(tree[u]);
@@ -7327,7 +7743,7 @@ function renderMcqMenu() {
         const safeU = _escInline(u);
 
         html += '<div class="mcq-unit-row" style="background:#1e2a3a;border:2px solid ' + (cbState === 'unchecked' ? '#2b3a55' : '#28a745') + ';border-radius:10px;padding:14px 16px;margin-bottom:10px;display:flex;align-items:center;gap:14px;cursor:pointer;">'
-            + '<input type="checkbox" class="mcq-unit-cb" data-unit="' + safeU + '" ' + (cbState === 'checked' ? 'checked' : '') + (cbState === 'partial' ? ' data-partial="1"' : '') + ' onclick="event.stopPropagation(); mcqMenuToggleUnit(\'' + safeU + '\', this.checked)" style="transform:scale(1.3);accent-color:#72efdd;cursor:pointer;flex-shrink:0;">'
+            + '<label class="mcq-hit" style="display:flex;align-items:center;justify-content:center;align-self:stretch;margin:-14px 0 -14px -16px;padding:0 6px 0 16px;min-width:52px;cursor:pointer;"><input type="checkbox" class="mcq-unit-cb" data-unit="' + safeU + '" ' + (cbState === 'checked' ? 'checked' : '') + (cbState === 'partial' ? ' data-partial="1"' : '') + ' onclick="event.stopPropagation(); mcqMenuToggleUnit(\'' + safeU + '\', this.checked)" style="transform:scale(1.3);accent-color:#72efdd;cursor:pointer;flex-shrink:0;"></label>'
             + '<div style="flex:1;" onclick="mcqMenuDrillUnit(\'' + safeU + '\')">'
             + '<div style="color:white;font-size:1em;font-weight:600;line-height:1.3;">' + u + '</div>'
             + '<div style="color:#a0a8b4;font-size:0.78em;margin-top:3px;">' + subs.length + ' sub-topics · ' + qCount + ' questions</div>'
@@ -7337,31 +7753,54 @@ function renderMcqMenu() {
     });
 
     html += '</div>'
-        + '<div style="display:flex;gap:8px;margin:18px 0;">'
-        + '<button type="button" onclick="mcqMenuSelectAllUnits(true)" style="flex:1;background:#2b3a55;color:#72efdd;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✓ All</button>'
-        + '<button type="button" onclick="mcqMenuSelectAllUnits(false)" style="flex:1;background:#2b3a55;color:#a0a8b4;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✗ None</button>'
-        + '</div>'
-        + '<div id="mcq-menu-summary" style="background:#0d1b2a;border:1px solid #3e506e;border-radius:8px;padding:12px;text-align:center;color:#a0a8b4;font-size:0.88em;margin-bottom:16px;"></div>'
         + '<button type="button" onclick="mcqMenuContinue()" style="width:100%;background:#28a745;color:white;border:none;padding:14px;border-radius:8px;font-weight:700;font-size:1em;cursor:pointer;margin:0 0 8px 0;">Continue →</button>'
         + '<button type="button" onclick="exitQuiz()" class="back-button" style="width:100%;margin:0;">⬅️ Back to Menu</button>'
         + '</div>';
 
     container.innerHTML = html;
+    mcqMenuSyncRows(tree);
     mcqMenuUpdateSummary(tree);
 }
 
 function mcqMenuToggleUnit(unit, checked) {
     const tree = buildMcqTopicIndex(currentMcqData);
     if (checked) {
+        // Always the full list of sub-topics. Keeping an old, empty selection is what made a box refuse to tick.
         mcqSetupState.selectedUnits.add(unit);
-        if (!mcqSetupState.selectedSubs[unit]) {
-            mcqSetupState.selectedSubs[unit] = new Set(Object.keys(tree[unit] || {}));
-        }
+        mcqSetupState.selectedSubs[unit] = new Set(Object.keys(tree[unit] || {}));
     } else {
         mcqSetupState.selectedUnits.delete(unit);
         delete mcqSetupState.selectedSubs[unit];
     }
-    renderMcqMenu();
+    // Update the rows in place. Drawing the whole list again sent the page back to the top on every tap.
+    mcqMenuSyncRows(tree);
+    mcqMenuUpdateSummary(tree);
+}
+
+// A unit with no sub-topics chosen is not a selected unit.
+function mcqMenuNormalize() {
+    Array.from(mcqSetupState.selectedUnits).forEach(function (u) {
+        const s = mcqSetupState.selectedSubs[u];
+        if (!s || s.size === 0) {
+            mcqSetupState.selectedUnits.delete(u);
+            delete mcqSetupState.selectedSubs[u];
+        }
+    });
+}
+
+// Ticks, the dash for a partly chosen unit, and the green border always follow the saved selection.
+function mcqMenuSyncRows(tree) {
+    const units = mcqSetupState.menuUnits || [];
+    document.querySelectorAll('#mcq-unit-list .mcq-unit-row').forEach(function (row, i) {
+        const u = units[i];
+        const cb = row.querySelector('input.mcq-unit-cb');
+        if (!cb || u === undefined) return;
+        const total = Object.keys((tree && tree[u]) || {}).length;
+        const sel = (mcqSetupState.selectedUnits.has(u) && mcqSetupState.selectedSubs[u]) ? mcqSetupState.selectedSubs[u].size : 0;
+        cb.checked = total > 0 && sel === total;
+        cb.indeterminate = sel > 0 && sel < total;
+        row.style.border = '2px solid ' + (sel > 0 ? '#28a745' : '#2b3a55');
+    });
 }
 
 function mcqMenuSelectAllUnits(checked) {
@@ -7375,12 +7814,14 @@ function mcqMenuSelectAllUnits(checked) {
         mcqSetupState.selectedUnits.clear();
         mcqSetupState.selectedSubs = {};
     }
-    renderMcqMenu();
+    mcqMenuSyncRows(tree);          // in place: no jump to the top
+    mcqMenuUpdateSummary(tree);
 }
 
 function mcqMenuUpdateSummary(tree) {
     const el = document.getElementById('mcq-menu-summary');
     if (!el) return;
+    mcqMenuNormalize();
     let subCount = 0;
     let qCount = 0;
     mcqSetupState.selectedUnits.forEach(function (u) {
@@ -7405,7 +7846,8 @@ function mcqMenuDrillUnit(unit) {
         showAppNotification("No sub-topics in this unit.", "info");
         return;
     }
-    if (!mcqSetupState.selectedUnits.has(unit)) {
+    const cur = mcqSetupState.selectedSubs[unit];
+    if (!mcqSetupState.selectedUnits.has(unit) || !cur || cur.size === 0) {
         mcqSetupState.selectedUnits.add(unit);
         mcqSetupState.selectedSubs[unit] = new Set(subs);
     }
@@ -7417,6 +7859,7 @@ function mcqMenuDrillUnit(unit) {
 }
 
 function mcqMenuContinue() {
+    mcqMenuNormalize();
     if (mcqSetupState.selectedUnits.size === 0) {
         showAppNotification("⚠️ Select at least one unit", "warning");
         return;
@@ -7441,6 +7884,7 @@ function renderMcqSubTopicMenu() {
     if (!unit) { renderMcqSetupScreen(); return; }
 
     const subs = Object.keys(tree[unit] || {}).sort(naturalSort);
+    mcqSetupState.subMenuList = subs;   // row i of the list is subs[i]
     const selectedSubs = mcqSetupState.selectedSubs[unit] || new Set();
     const totalInUnit  = subs.reduce(function (s, k) { return s + tree[unit][k].length; }, 0);
     const totalSteps   = mcqSetupState.orderedUnits.length;
@@ -7451,14 +7895,20 @@ function renderMcqSubTopicMenu() {
         + '<div style="color:#a0a8b4;font-size:0.8em;letter-spacing:1px;text-transform:uppercase;margin-bottom:6px;">Unit ' + (mcqSetupState.subScreenIndex + 1) + ' of ' + totalSteps + '</div>'
         + '<h2 style="color:white;margin:0 0 4px 0;">📖 ' + unit + '</h2>'
         + '<p style="color:#a0a8b4;font-size:0.85em;margin:0;">Choose sub-topics · ' + subs.length + ' available · ' + totalInUnit + ' questions</p>'
-        + '</div><div id="mcq-sub-list">';
+        + '</div>'
+        + '<div style="display:flex;gap:8px;margin:0 0 10px 0;">'
+        + '<button type="button" onclick="mcqSubSelectAll(\'' + safeU + '\', true)" style="flex:1;background:#2b3a55;color:#72efdd;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✓ All</button>'
+        + '<button type="button" onclick="mcqSubSelectAll(\'' + safeU + '\', false)" style="flex:1;background:#2b3a55;color:#a0a8b4;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✗ None</button>'
+        + '</div>'
+        + '<div id="mcq-sub-summary" style="background:#0d1b2a;border:1px solid #3e506e;border-radius:8px;padding:12px;text-align:center;color:#a0a8b4;font-size:0.88em;margin-bottom:14px;"></div>'
+        + '<div id="mcq-sub-list">';
 
     subs.forEach(function (sub) {
         const qCount = tree[unit][sub].length;
         const checked = selectedSubs.has(sub);
         const safeS = _escInline(sub);
         html += '<div class="mcq-sub-row" style="background:#1e2a3a;border:2px solid ' + (checked ? '#28a745' : '#2b3a55') + ';border-radius:10px;padding:14px 16px;margin-bottom:10px;display:flex;align-items:center;gap:14px;cursor:pointer;">'
-            + '<input type="checkbox" class="mcq-sub-cb" data-unit="' + safeU + '" data-sub="' + safeS + '" data-count="' + qCount + '" ' + (checked ? 'checked' : '') + ' onclick="event.stopPropagation(); mcqSubToggle(\'' + safeU + '\', \'' + safeS + '\', this.checked)" style="transform:scale(1.3);accent-color:#72efdd;cursor:pointer;flex-shrink:0;">'
+            + '<label class="mcq-hit" style="display:flex;align-items:center;justify-content:center;align-self:stretch;margin:-14px 0 -14px -16px;padding:0 6px 0 16px;min-width:52px;cursor:pointer;"><input type="checkbox" class="mcq-sub-cb" data-unit="' + safeU + '" data-sub="' + safeS + '" data-count="' + qCount + '" ' + (checked ? 'checked' : '') + ' onclick="event.stopPropagation(); mcqSubToggle(\'' + safeU + '\', \'' + safeS + '\', this.checked)" style="transform:scale(1.3);accent-color:#72efdd;cursor:pointer;flex-shrink:0;"></label>'
             + '<div style="flex:1;" onclick="mcqSubToggle(\'' + safeU + '\', \'' + safeS + '\', !this.parentElement.querySelector(\'input\').checked)">'
             + '<div style="color:white;font-size:0.95em;font-weight:600;">' + sub + '</div>'
             + '<div style="color:#a0a8b4;font-size:0.75em;margin-top:2px;">' + qCount + ' questions</div>'
@@ -7466,11 +7916,6 @@ function renderMcqSubTopicMenu() {
     });
 
     html += '</div>'
-        + '<div style="display:flex;gap:8px;margin:18px 0;">'
-        + '<button type="button" onclick="mcqSubSelectAll(\'' + safeU + '\', true)" style="flex:1;background:#2b3a55;color:#72efdd;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✓ All</button>'
-        + '<button type="button" onclick="mcqSubSelectAll(\'' + safeU + '\', false)" style="flex:1;background:#2b3a55;color:#a0a8b4;border:1px solid #3e506e;padding:10px;border-radius:8px;font-weight:600;cursor:pointer;margin:0;">✗ None</button>'
-        + '</div>'
-        + '<div id="mcq-sub-summary" style="background:#0d1b2a;border:1px solid #3e506e;border-radius:8px;padding:12px;text-align:center;color:#a0a8b4;font-size:0.88em;margin-bottom:16px;"></div>'
         + '<div style="display:flex;gap:8px;">'
         + '<button type="button" onclick="mcqSubBack()" style="flex:1;background:#2b3a55;color:white;border:1px solid #3e506e;padding:14px;border-radius:8px;font-weight:700;cursor:pointer;margin:0;">← Back</button>'
         + '<button type="button" onclick="mcqSubContinue()" style="flex:2;background:#28a745;color:white;border:none;padding:14px;border-radius:8px;font-weight:700;cursor:pointer;margin:0;">Continue →</button>'
@@ -7478,6 +7923,7 @@ function renderMcqSubTopicMenu() {
         + '</div>';
 
     container.innerHTML = html;
+    mcqSubSync(unit);
     mcqSubUpdateSummary(unit);
 }
 
@@ -7485,19 +7931,27 @@ function mcqSubToggle(unit, sub, checked) {
     if (!mcqSetupState.selectedSubs[unit]) mcqSetupState.selectedSubs[unit] = new Set();
     if (checked) mcqSetupState.selectedSubs[unit].add(sub);
     else mcqSetupState.selectedSubs[unit].delete(sub);
-    document.querySelectorAll('.mcq-sub-row').forEach(function (row) {
-        const cb = row.querySelector('input');
-        if (!cb) return;
-        row.style.border = cb.checked ? '2px solid #28a745' : '2px solid #2b3a55';
-    });
+    mcqSubSync(unit);               // ticks and borders follow the saved selection, whichever part of the row was tapped
     mcqSubUpdateSummary(unit);
+}
+
+function mcqSubSync(unit) {
+    const list = mcqSetupState.subMenuList || [];
+    const sel = mcqSetupState.selectedSubs[unit] || new Set();
+    document.querySelectorAll('#mcq-sub-list .mcq-sub-row').forEach(function (row, i) {
+        const cb = row.querySelector('input');
+        const on = sel.has(list[i]);
+        if (cb) cb.checked = on;
+        row.style.border = on ? '2px solid #28a745' : '2px solid #2b3a55';
+    });
 }
 
 function mcqSubSelectAll(unit, checked) {
     const tree = buildMcqTopicIndex(currentMcqData);
     if (checked) mcqSetupState.selectedSubs[unit] = new Set(Object.keys(tree[unit]));
     else mcqSetupState.selectedSubs[unit] = new Set();
-    renderMcqSubTopicMenu();
+    mcqSubSync(unit);               // in place: no jump to the top
+    mcqSubUpdateSummary(unit);
 }
 
 function mcqSubUpdateSummary(unit) {
@@ -8559,6 +9013,255 @@ function _escOnclickArg(topic) {
 // Two-level picker: Parent → Subtopic, mirroring the MCQ wizard's mainTopic → topic.
 // Data stays flat ("Parent: Child"); grouping is display-only. The full string is the SRS key
 // and is always passed unchanged to attemptStartFlashcard / getCardSRS.
+// ============================================================
+// === FLASHCARD PROGRESS SCREENS (v1.9) ======================
+// Every status is read from the card's own spaced-repetition record (see calculateNextReview):
+//   Card   : New      = never answered
+//            Learning = answered, next review is under 21 days away
+//            Mastered = answered, next review is 21 or more days away
+//   Due    : an answered card whose review date has arrived. A New card is never "due".
+//   Topic  : Not started = no card answered yet
+//            In progress = some cards answered, some still new
+//            Completed   = every card has been answered at least once (reviews still come back: see Due)
+//   The progress bar and percentage = share of cards answered at least once; its colours show how deep (learning / mastered).
+// ============================================================
+const FC_MASTERED_DAYS = 21;
+
+function _fcReadSRS() {
+    try { return JSON.parse(localStorage.getItem(SRS_KEY_PREFIX + currentTermKey) || '{}') || {}; }
+    catch (e) { return {}; }
+}
+
+function _fcTopicStats(topic, cards, all) {
+    const now = Date.now();
+    const rec = (all && all[topic]) || {};
+    const s = { total: cards.length, fresh: 0, learning: 0, mastered: 0, due: 0, nextDue: 0 };
+    for (let i = 0; i < cards.length; i++) {
+        const r = rec[i];
+        if (!r || r.isNew) { s.fresh++; continue; }
+        if (r.interval >= FC_MASTERED_DAYS) s.mastered++; else s.learning++;
+        if (r.dueDate <= now) s.due++;
+        else if (!s.nextDue || r.dueDate < s.nextDue) s.nextDue = r.dueDate;
+    }
+    return s;
+}
+
+function _fcSum(list) {
+    const t = { total: 0, fresh: 0, learning: 0, mastered: 0, due: 0, nextDue: 0 };
+    list.forEach(function (s) {
+        t.total += s.total; t.fresh += s.fresh; t.learning += s.learning; t.mastered += s.mastered; t.due += s.due;
+        if (s.nextDue && (!t.nextDue || s.nextDue < t.nextDue)) t.nextDue = s.nextDue;
+    });
+    return t;
+}
+
+function _fcStatus(s) {
+    if (s.total - s.fresh === 0) return { key: 'notstarted', label: 'Not started' };
+    if (s.fresh > 0) return { key: 'progress', label: 'In progress' };
+    return { key: 'completed', label: 'Completed' };
+}
+
+function _fcPct(s) {
+    return s.total ? Math.round((s.total - s.fresh) / s.total * 100) : 0;
+}
+
+// Resume state is deliberately separate from SRS mastery/progress. It never changes SRS keys.
+const FC_RESUME_PREFIX = 'kaeri_fc_resume_v1_';
+function _fcResumeKey(topic, mode) { return FC_RESUME_PREFIX + currentTermKey + '_' + encodeURIComponent(topic) + '_' + mode; }
+function _fcSaveResume() {
+    if (!currentFlashcardTopic || currentFlashcardMode !== 'linear' || !currentFlashcards.length) return;
+    try { localStorage.setItem(_fcResumeKey(currentFlashcardTopic, currentFlashcardMode), JSON.stringify({ index: currentCardIndex, originalIndex: (currentFlashcards[currentCardIndex] || {}).originalIndex, front: isCardFront, updatedAt: Date.now() })); } catch (e) {}
+}
+function _fcReadResume(topic, mode) {
+    try { const x = JSON.parse(localStorage.getItem(_fcResumeKey(topic, mode)) || 'null');
+        return x && Number.isInteger(x.index) && x.index >= 0 ? x : null;
+    } catch (e) { return null; }
+}
+function _fcClearResume(topic, mode) { try { localStorage.removeItem(_fcResumeKey(topic, mode)); } catch (e) {} }
+
+// The one definition of "a saved position worth continuing", used by every screen.
+function _fcReadKey() { return 'kaeri_fc_read_v1_' + currentTermKey; }
+function _fcSeen() {
+    try { return JSON.parse(localStorage.getItem(_fcReadKey()) || '{}') || {}; } catch (e) { return {}; }
+}
+function _fcMarkRead() {                 // Standard only; each card counts once; never touches SRS
+    if (currentFlashcardMode !== 'linear') return;
+    const card = currentFlashcards[currentCardIndex];
+    if (!card) return;
+    try {
+        const all = _fcSeen();
+        (all[currentFlashcardTopic] = all[currentFlashcardTopic] || {})[card.originalIndex] = 1;
+        localStorage.setItem(_fcReadKey(), JSON.stringify(all));
+    } catch (e) {}
+}
+function _fcMeter(label, done, total, cls) {
+    const box = _fcEl('div', 'fc-meter ' + cls);
+    box.appendChild(_fcEl('div', 'fc-sub', label + ': ' + done + ' of ' + total));
+    const bar = _fcEl('div', 'fc-bar'), fill = _fcEl('span', '');
+    fill.style.width = (total ? done / total * 100 : 0) + '%';
+    bar.appendChild(fill); box.appendChild(bar);
+    return box;
+}
+
+// Read count and reading position, worded once for both the topic list and the Standard/SRS screen.
+// The saved place is the exact card last on screen, whether reached with Next or Prev.
+function _fcReading(topic) {
+    const total = (currentFlashcardTopics[topic] || []).length;
+    const read = Object.keys(_fcSeen()[topic] || {}).filter(function (k) { return k < total; }).length;
+    const x = _fcReadResume(topic, 'linear');
+    const i = x ? (Number.isInteger(x.originalIndex) ? x.originalIndex : x.index) : 0;
+    const card = i < total ? i + 1 : 1;
+    const note = x ? 'continue reading from card ' + card : (read ? 'reading restarts at card 1' : '');
+    return { read: read, total: total, note: note };
+}
+
+function _fcSaved(topic) {
+    const found = ['linear'].map(function (mode) {   // SRS keeps no position: the algorithm builds each session
+        const x = _fcReadResume(topic, mode);
+        if (!x) return null;
+        const i = Number.isInteger(x.originalIndex) ? x.originalIndex : x.index;
+        if (i >= (currentFlashcardTopics[topic] || []).length) return null;
+        if (i === 0 && x.index === 0 && x.front !== false) return null;
+        return { mode: mode, card: i + 1, at: x.updatedAt || 0 };
+    }).filter(Boolean);
+    return found.sort(function (a, b) { return b.at - a.at; });   // newest first
+}
+
+// Level 1: next incomplete subtopic (wraps to skipped ones). Level 2: next incomplete main topic. Level 3: deck done.
+function _fcNextRecommendation(topic, reading) {   // reading = Standard path
+    const groups = _groupFlashcardTopics(currentFlashcardTopics);
+    const parent = _topicParent(topic), parents = Object.keys(groups), all = _fcReadSRS();
+    const seen = reading ? _fcSeen() : {};
+    const open = function (x) {
+        if (!x.cards.length) return false;
+        if (reading) return Object.keys(seen[x.full] || {}).filter(function (k) { return k < x.cards.length; }).length < x.cards.length;
+        return _fcStatus(_fcTopicStats(x.full, x.cards, all)).key !== 'completed';
+    };
+    const after = function (list, p) { return list.slice(p + 1).concat(list.slice(0, p)); };
+    const subs = groups[parent] || [];
+    const pos = subs.findIndex(function (x) { return x.full === topic; });
+    if (pos < 0 || (!reading && open(subs[pos]))) return null;
+    const next = after(subs, pos).find(open);
+    if (next) return { level: 1, label: 'Next recommended subtopic', destination: next.child, topic: next.full, parent: parent };
+    const nextParent = after(parents, parents.indexOf(parent)).find(function (p) { return groups[p].some(open); });
+    if (nextParent) return { level: 2, label: 'Next recommended main topic', destination: nextParent, parent: nextParent, topic: groups[nextParent].find(open).full };
+    return { level: 3 };
+}
+
+function _fcWhen(ts) {
+    const a = new Date(); a.setHours(0, 0, 0, 0);
+    const b = new Date(ts); b.setHours(0, 0, 0, 0);
+    const d = Math.round((b - a) / 86400000);
+    if (d <= 0) return 'today';
+    if (d === 1) return 'tomorrow';
+    return 'in ' + d + ' days';
+}
+
+function _fcSubline(s) {
+    const parts = [s.total + ' card' + (s.total === 1 ? '' : 's')];
+    if (s.total - s.fresh === 0) parts.push('all new');
+    else {
+        parts.push(s.fresh > 0 ? s.fresh + ' new' : 'all studied');
+        if (s.due === 0 && s.nextDue) parts.push('next review ' + _fcWhen(s.nextDue));
+    }
+    return parts.join(' · ');
+}
+
+function _fcCounts(s) {
+    if (s.total - s.fresh === 0) return 'All ' + s.total + ' cards are new';
+    const p = [];
+    if (s.due) p.push(s.due + ' due');
+    if (s.fresh) p.push(s.fresh + ' new');
+    if (s.learning) p.push(s.learning + ' learning');
+    if (s.mastered) p.push(s.mastered + ' mastered');
+    return p.join(' · ');
+}
+
+function _fcEl(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+}
+
+// Rows are <div role="button">, not <button>: the page's "#quiz-form button:last-child" rule paints the last button yellow.
+function _fcActivate(el, fn, label) {
+    el.setAttribute('role', 'button');
+    el.tabIndex = 0;
+    if (label) el.setAttribute('aria-label', label);
+    el.addEventListener('click', fn);
+    el.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); }
+    });
+}
+
+function _fcBar(s) {
+    const t = s.total || 1;
+    const bar = _fcEl('div', 'fc-bar');
+    bar.setAttribute('role', 'img');
+    bar.setAttribute('aria-label', _fcPct(s) + '% complete: ' + s.mastered + ' mastered, ' + s.learning + ' learning, ' + s.fresh + ' new');
+    const m = _fcEl('span', 'fc-bar-m'); m.style.width = (s.mastered / t * 100) + '%';
+    const l = _fcEl('span', 'fc-bar-l'); l.style.width = (s.learning / t * 100) + '%';
+    bar.appendChild(m); bar.appendChild(l);
+    return bar;
+}
+
+// "Your revision progress ...... 35%" above a deck's own bar
+function _fcProgressHead(s) {
+    const h = _fcEl('div', 'fc-prog');
+    h.appendChild(_fcEl('span', '', 'Your revision progress'));
+    h.appendChild(_fcEl('b', '', _fcPct(s) + '%'));
+    return h;
+}
+
+function _fcBadges(s) {
+    const st = _fcStatus(s);
+    const box = _fcEl('div', 'fc-badges');
+    box.appendChild(_fcEl('span', 'fc-badge fc-b-' + st.key, st.label));
+    if (s.due > 0) box.appendChild(_fcEl('span', 'fc-badge fc-b-due', s.due + ' due'));   // reviews waiting, never for new cards
+    return box;
+}
+
+function _fcStartSrs(topic) {
+    if (blockDemo('flashcard')) return;
+    startFlashcards(topic, 'srs');
+}
+
+// Top card of a deck: Due / New / Mastered counts, the bar, and one button for what to study next.
+function _fcSummary(total, items) {
+    const box = _fcEl('div', 'fc-summary');
+    const stats = _fcEl('div', 'fc-stats');
+    [['due', String(total.due), 'Due'], ['new', String(total.fresh), 'New'], ['mas', _fcPct(total) + '%', 'Complete']].forEach(function (c) {
+        const cell = _fcEl('div', 'fc-stat ' + c[0]);
+        cell.appendChild(_fcEl('b', '', c[1]));
+        cell.appendChild(_fcEl('span', '', c[2]));
+        stats.appendChild(cell);
+    });
+    box.appendChild(stats);
+    box.appendChild(_fcBar(total));
+    box.appendChild(_fcEl('div', 'fc-legend', _fcCounts(total)));
+
+    // Order: reviews due, then unfinished work, then new topics.
+    const due = items.find(function (x) { return x.st.due > 0; });
+    const open = items.find(function (x) { return _fcSaved(x.sub.full).length || (x.st.fresh > 0 && x.st.fresh < x.st.total); });
+    const next = due || open || items.find(function (x) { return x.st.fresh > 0; });
+    if (next) {
+        const saved = !due && _fcSaved(next.sub.full)[0];
+        const txt = due ? '▶ Review ' + next.st.due + ' due · ' + next.sub.child
+            : (open ? '▶ Continue ' : '▶ Start ') + next.sub.child;
+        const cta = _fcEl('div', 'fc-cta', txt);
+        _fcActivate(cta, function () {
+            if (!saved) return _fcStartSrs(next.sub.full);
+            if (!blockDemo('flashcard')) startFlashcards(next.sub.full, saved.mode, true);
+        });
+        box.appendChild(cta);
+    } else {
+        const msg = total.nextDue ? "You're all caught up. Next review " + _fcWhen(total.nextDue) + '.' : "You're all caught up.";
+        box.appendChild(_fcEl('div', 'fc-caught', msg));
+    }
+    return box;
+}
+
 function _groupFlashcardTopics(flat) {
     const groups = {};
     for (const full in flat) {
@@ -8613,29 +9316,36 @@ function renderFlashcardTopics() {
     }
 
     const header = document.createElement("h2");
-    header.innerText = "Choose a Topic";
+    header.innerText = "Choose your learning area";
     header.style.textAlign = "center";
-    header.style.marginBottom = "25px";
+    header.style.marginBottom = "6px";
     container.appendChild(header);
+    const sub = _fcEl('p', 'fc-lead', 'Continue your revision one area at a time.');
+    container.appendChild(sub);
 
-    const listDiv = document.createElement('div');
-    listDiv.className = 'flashcard-topic-buttons';
-
+    const all = _fcReadSRS();
+    const wrap = _fcEl('div', 'fc-wrap');
     parentNames.forEach(function (parent) {
         const subs = groups[parent];
-        const due = subs.reduce(function (n, x) { return n + _topicDueCount(x.full, x.cards); }, 0);
-        const cardCount = subs.reduce(function (n, x) { return n + x.cards.length; }, 0);
+        const st = _fcSum(subs.map(function (x) { return _fcTopicStats(x.full, x.cards, all); }));
+        const status = _fcStatus(st);
 
-        const btn = document.createElement("button");
-        btn.innerHTML =
-            '<div style="font-size:1.1em; font-weight:700;">' + escapeHtml(parent) + '</div>' +
-            '<div style="font-size:0.8em; opacity:0.8; margin-top:4px;">' +
-            subs.length + ' deck' + (subs.length === 1 ? '' : 's') + ' · ' +
-            cardCount + ' cards · ' + due + ' due</div>';
-        btn.onclick = function () { renderFlashcardSubtopics(parent); };
-        listDiv.appendChild(btn);
+        const deck = _fcEl('div', 'fc-deck');
+        const top = _fcEl('div', 'fc-deck-top');
+        top.appendChild(_fcEl('div', 'fc-deck-name', parent));
+        top.appendChild(_fcBadges(st));
+        deck.appendChild(top);
+        const info = st.total + ' cards · ' + subs.length + ' topic' + (subs.length === 1 ? '' : 's')
+            + (st.due ? '' : ' · SRS ' + _fcPct(st) + '%');   // the due badge needs the room otherwise
+        const line = _fcEl('div', 'fc-deck-line');
+        line.appendChild(_fcEl('span', 'fc-sub', info));
+        line.appendChild(_fcEl('span', 'fc-go', '›'));
+        deck.appendChild(line);
+        deck.appendChild(_fcBar(st));
+        _fcActivate(deck, function () { renderFlashcardSubtopics(parent); }, parent + ', ' + _fcPct(st) + '% complete, ' + status.label + (st.due ? ', ' + st.due + ' due' : ''));
+        wrap.appendChild(deck);
     });
-    container.appendChild(listDiv);
+    container.appendChild(wrap);
 }
 
 function renderFlashcardSubtopics(parent) {
@@ -8662,23 +9372,43 @@ function renderFlashcardSubtopics(parent) {
     const header = document.createElement("h2");
     header.innerText = (parent === 'Other') ? "Select Flashcard Topic" : parent;
     header.style.textAlign = "center";
-    header.style.marginBottom = "25px";
+    header.style.marginBottom = "16px";
     container.appendChild(header);
 
-    const listDiv = document.createElement('div');
-    listDiv.className = 'flashcard-topic-buttons';
+    const all = _fcReadSRS();      // read the saved progress once for the whole screen
+    const items = subs.map(function (sub) { return { sub: sub, st: _fcTopicStats(sub.full, sub.cards, all) }; });
 
-    subs.forEach(function (sub) {
-        const due = _topicDueCount(sub.full, sub.cards);
-        const btn = document.createElement("button");
-        btn.innerHTML =
-            '<div style="font-weight:700;">' + escapeHtml(sub.child) + '</div>' +
-            '<div style="font-size:0.8em; opacity:0.8; margin-top:4px;">' +
-            sub.cards.length + ' cards · ' + due + ' due</div>';
-        btn.onclick = function () { attemptStartFlashcard(sub.full); };   // SRS key preserved
-        listDiv.appendChild(btn);
+    const wrap = _fcEl('div', 'fc-wrap');
+    wrap.appendChild(_fcEl('p', 'fc-lead', 'To complete a topic, rate every card in SRS. Standard is for reading and does not mark it completed.'));
+    wrap.appendChild(_fcSummary(_fcSum(items.map(function (x) { return x.st; })), items));
+
+    items.forEach(function (x, i) {
+        const status = _fcStatus(x.st);
+        const row = _fcEl('div', 'fc-row fc-s-' + status.key + (x.st.due ? ' fc-s-due' : ''));
+        row.appendChild(_fcEl('div', 'fc-num', (i < 9 ? '0' : '') + (i + 1)));
+        const main = _fcEl('div', 'fc-main');
+        main.appendChild(_fcEl('div', 'fc-title', x.sub.child));
+        const answered = x.st.total - x.st.fresh;
+        const reading = _fcReading(x.sub.full), read = reading.read;
+        let info = x.st.total + ' cards';
+        if (x.st.due) info = x.st.due + ' to review today';
+        else if (status.key === 'completed' && x.st.nextDue) info = 'Next review ' + _fcWhen(x.st.nextDue);
+        if (reading.note) info += ' · ' + reading.note;
+        const meta = _fcEl('div', 'fc-meta');
+        meta.appendChild(_fcEl('span', 'fc-badge fc-b-' + status.key, status.label));
+        meta.appendChild(_fcEl('span', 'fc-sub', info));
+        main.appendChild(meta);
+        if (answered > 0 || read > 0) {
+            main.appendChild(_fcMeter('SRS progress', answered, x.st.total, 'fc-m-srs'));
+            main.appendChild(_fcMeter('Cards read', read, x.st.total, 'fc-m-read'));
+        }
+        row.appendChild(main);
+        row.appendChild(_fcEl('div', 'fc-go', '›'));
+        _fcActivate(row, function () { attemptStartFlashcard(x.sub.full); },   // SRS key preserved
+            x.sub.child + ', ' + status.label + ', ' + info + ', SRS progress ' + answered + ' of ' + x.st.total + ', cards read ' + read);
+        wrap.appendChild(row);
     });
-    container.appendChild(listDiv);
+    container.appendChild(wrap);
 }
 
 function attemptStartFlashcard(topic) {
@@ -8699,6 +9429,14 @@ function showFlashcardModeSelection(topic) {
         if (srs.isNew || srs.dueDate <= now) dueCount++;
     });
 
+    // v1.9: a card that was never answered is "new", not "due"
+    const _st = _fcTopicStats(topic, currentFlashcardTopics[topic], _fcReadSRS());
+    const _badgeText = _st.due > 0 ? (_st.due + ' due' + (_st.fresh > 0 ? ' · ' + _st.fresh + ' new' : ''))
+                     : (_st.fresh > 0 ? _st.fresh + ' new' : 'Caught up');
+    const _badgeBg = _st.due > 0 ? '#ffc107' : (_st.fresh > 0 ? '#72efdd' : '#28a745');
+
+    const reading = _fcReading(topic);
+
     // Render Choice Menu
     container.innerHTML = `
         <div style="text-align: center; animation: fadeIn 0.3s;">
@@ -8714,7 +9452,7 @@ function showFlashcardModeSelection(topic) {
                         <span style="font-size: 2em;">📖</span>
                         <div>
                             <div style="font-size: 1.2em; color: white; font-weight: bold;">Standard Review</div>
-                            <div style="font-size: 0.9em; color: #a0a8b4; margin-top: 5px;">Review all <strong>${totalCards}</strong> cards in order. Perfect for cramming before a test.</div>
+                            <div style="font-size: 0.9em; color: #a0a8b4; margin-top: 5px;">Review all <strong>${totalCards}</strong> cards in order. Perfect for cramming before a test.${reading.note ? `<br><strong style="color:#72efdd;">Cards read: ${reading.read} of ${reading.total} · ${reading.note}</strong>` : ''}</div>
                         </div>
                     </div>
                 </button>
@@ -8727,7 +9465,7 @@ function showFlashcardModeSelection(topic) {
                         <div style="flex: 1;">
                             <div style="display: flex; justify-content: space-between; align-items: center;">
                                 <span style="font-size: 1.2em; color: white; font-weight: bold;">Smart SRS Mode</span>
-                                <span style="background: ${dueCount > 0 ? '#ffc107' : '#28a745'}; color: #000; padding: 3px 10px; border-radius: 20px; font-size: 0.8em; font-weight: bold;">${dueCount} Due</span>
+                                <span style="background: ${_badgeBg}; color: #000; padding: 3px 10px; border-radius: 20px; font-size: 0.8em; font-weight: bold;">${_badgeText}</span>
                             </div>
                             <div style="font-size: 0.9em; color: #a0a8b4; margin-top: 5px;">Algorithm-based. Focus only on what you are about to forget.</div>
                         </div>
@@ -8742,7 +9480,7 @@ function showFlashcardModeSelection(topic) {
 }
 
 // --- INITIALIZATION LOGIC ---
-function startFlashcards(topic, mode) {
+function startFlashcards(topic, mode, resume) {
     currentFlashcardTopic = topic;
     currentFlashcardMode = mode; // Store mode
     currentCardIndex = 0;
@@ -8775,7 +9513,7 @@ function startFlashcards(topic, mode) {
                 <p style="color: #a0a8b4; max-width: 400px; margin: 10px auto;">You have no cards due for review right now in SRS mode.</p>
                 <div style="margin-top: 20px; display: flex; flex-direction: column; gap: 10px; align-items: center;">
                     <button class="restart-button" onclick="startFlashcards('${_escOnclickArg(topic)}', 'linear')">📖 Switch to Standard Review</button>
-                    <button class="back-button" onclick="renderFlashcardTopics()">⬅ Back to Topics</button>
+                    <button class="back-button" onclick="_fcBackToList()">⬅ Back to Topics</button>
                 </div>
             </div>`;
             return;
@@ -8792,6 +9530,13 @@ function startFlashcards(topic, mode) {
         }));
     }
 
+    if (mode === 'linear' && resume !== false) {
+        const saved = _fcReadResume(topic, mode);
+        if (saved) {
+            const restored = Number.isInteger(saved.originalIndex) ? currentFlashcards.findIndex(c => c.originalIndex === saved.originalIndex) : -1;
+            if (restored >= 0) { currentCardIndex = restored; isCardFront = saved.front !== false; }
+        }
+    } else { _fcClearResume(topic, mode); }
     displayFlashcard();
     logAnalyticsEvent('flashcard_start', `${topic} (${mode} mode)`);
 }
@@ -8805,7 +9550,9 @@ function displayFlashcard() {
         return showFlashcardCompletion();
     }
 
-    const cardObj = currentFlashcards[currentCardIndex]; 
+    const cardObj = currentFlashcards[currentCardIndex];
+    _fcSaveResume();
+    _fcMarkRead();
     updateProgress(currentCardIndex + 1, currentFlashcards.length);
     
     // === SMART LAYOUT ANALYZER (STEM & SCROLL FIX) ===
@@ -8898,7 +9645,7 @@ function displayFlashcard() {
     }
     
     html += `</div>`;
-    html += `<button class="back-to-topics-button" style="margin-top: 20px; background: transparent; color: #888;" onclick="renderFlashcardTopics()">⬅️ Back to Topics</button>`;
+    html += `<button class="back-to-topics-button" style="margin-top: 20px; background: transparent; color: #888;" onclick="_fcBackToList()">⬅️ Back to Topics</button>`;
 
     container.innerHTML = html;
     
@@ -8951,14 +9698,23 @@ function rateCard(quality) {
 
 function showFlashcardCompletion() {
     const container = document.getElementById("quiz-form");
+    _fcClearResume(currentFlashcardTopic, currentFlashcardMode);
     const msg = currentFlashcardMode === 'srs' 
         ? "You have reviewed all due cards for today." 
-        : "You have reviewed all cards in this topic.";
+        : (_fcStatus(_fcTopicStats(currentFlashcardTopic, currentFlashcardTopics[currentFlashcardTopic] || [], _fcReadSRS())).key === 'completed'
+            ? "You've finished reading." : "You've finished reading. To mark this topic completed, practise it in SRS.");
 
+    const reading = currentFlashcardMode === 'linear';
+    const recommendation = _fcNextRecommendation(currentFlashcardTopic, reading);
+    const nextReading = reading && recommendation && recommendation.level < 3
+        ? `<button type="button" onclick="_fcReadNext('${_escOnclickArg(recommendation.topic)}')" style="display:block;width:100%;max-width:450px;margin:0 auto 12px;background:#72efdd;color:#0d1b2a;padding:12px;border:0;border-radius:10px;font-weight:700;">📖 Continue reading: ${escapeHtml(recommendation.topic)}</button>` : '';
     container.innerHTML = `
         <div style="text-align: center; animation: fadeIn 0.5s;">
             <h2>Session Complete!</h2>
             <p>${msg}</p>
+            ${recommendation && recommendation.level === 3 ? `<p><strong>🏆 ${reading ? 'All cards in this deck read' : 'Deck completed'}</strong></p>` : ''}
+            ${nextReading}
+            ${!reading && recommendation && recommendation.level < 3 ? `<button type="button" onclick="${recommendation.level === 1 ? `attemptStartFlashcard('${_escOnclickArg(recommendation.topic)}')` : `renderFlashcardSubtopics('${_escOnclickArg(recommendation.parent)}')`}" style="display:block;width:100%;max-width:460px;margin:16px auto 8px;padding:12px 14px;background:#1b263b;border:1px solid #72efdd;border-radius:10px;color:#e0e6ed;text-align:left;font-weight:700;cursor:pointer;"><span style="display:block;color:#72efdd;font-size:0.76em;margin-bottom:4px;">${recommendation.label}</span>${escapeHtml(recommendation.destination)} →<span style="display:block;font-size:0.78em;color:#a0a8b4;font-weight:400;margin-top:4px;">You can also choose any topic manually.</span></button>` : ''}
         </div>
     `;
     updateProgress(currentFlashcards.length, currentFlashcards.length);
@@ -8988,7 +9744,7 @@ function showFlashcardCompletion() {
     const backBtn = document.createElement("button");
     backBtn.innerText = "⬅️ Back to Topics";
     backBtn.className = "back-button";
-    backBtn.onclick = renderFlashcardTopics;
+    backBtn.onclick = _fcBackToList;
     container.appendChild(backBtn);
 
     // ── CHANGE 2: Switch learning modality panel ──
@@ -9304,6 +10060,155 @@ function closePrintPreview() {
     document.body.style.overflow = 'auto';
 }
 
+// Revision-kit helpers (embedded into the print document via toString).
+// Maths is set aside while markdown runs, so line breaks, * and | never damage it.
+function kaeriKitMd(text) {
+    if (!text) return '';
+    const mark = String.fromCharCode(1), saved = [];
+    const safe = String(text).replace(/\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?:\\.|[^$\n])+?\$/g, function (m) {
+        return mark + (saved.push(m) - 1) + mark;
+    });
+    let html = parseKaeriMarkdown(safe).replace(/<\/li><br>/g, '</li>').replace(/(<\/h[23]>|<\/blockquote>)<br>/g, '$1');
+    return html.replace(new RegExp(mark + '(\\d+)' + mark, 'g'), function (_, i) {
+        return saved[i].split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;');
+    });
+}
+
+// Lays cards onto A4 pages using their real, final height.
+function kaeriKitRun(sections, createCard, headText) {
+    const root = document.getElementById('dynamic-content');
+    const el = function (cls, html) { const d = document.createElement('div'); d.className = cls; d.innerHTML = html || ''; return d; };
+    const newSheet = function () {
+        return el('sheet',
+            '<div class="pg-header"><span class="brand"><i class="brand-mark hd"></i>KAERI EDTECH</span><span class="meta">' + headText + '</span></div>' +
+            '<div class="pg-footer"><span>© ' + new Date().getFullYear() + ' Kaeri EdTech. All rights reserved.</span><span class="pg-num"></span></div>' +
+            '<div class="pg-content"></div>');
+    };
+    const newPage = function () { const s = newSheet(); root.appendChild(s); return s.querySelector('.pg-content'); };
+    const fits = function (b) { return b.scrollHeight <= b.clientHeight + 1; };
+    const room = function (b, px) { const d = el(''); d.style.height = px + 'px'; b.appendChild(d); const ok = fits(b); d.remove(); return ok; };
+
+    // shrink only the wide formula or table, never the whole page
+    function fitWidth(card) {
+        card.querySelectorAll('.katex-display, .kaeri-table-wrap').forEach(function (x) {
+            for (let z = 95; x.scrollWidth > x.clientWidth + 1 && z >= 60; z -= 5) x.style.fontSize = z + '%';
+        });
+    }
+
+    // the smallest pieces a long card may be divided into; tables stay whole
+    function piecesOf(card) {
+        const out = [];
+        Array.from(card.children).forEach(function (box) {
+            if (!box.matches('.q-text, .ans, .expl')) { out.push({ box: null, nodes: [box] }); return; }
+            let nodes = [], real = false;
+            Array.from(box.childNodes).forEach(function (n) {
+                const c = n.classList;
+                const table = !!c && (c.contains('kaeri-table-wrap') || c.contains('kp-wrap'));
+                nodes.push(n);
+                if (n.textContent.trim() && !/^H[23]$/.test(n.nodeName) && !(c && c.contains('expl-label'))) real = true;
+                if (table || (n.nodeName === 'BR' && real)) { out.push({ box: box, nodes: nodes, table: table }); nodes = []; real = false; }
+            });
+            if (nodes.length) out.push({ box: box, nodes: nodes });
+        });
+        for (let i = out.length - 1; i > 0; i--) {   // a table stays with the line that introduces it
+            if (out[i].table && out[i - 1].box === out[i].box) {
+                out[i - 1].nodes = out[i - 1].nodes.concat(out[i].nodes);
+                out.splice(i, 1);
+            }
+        }
+        return out;
+    }
+
+    function split(card, body) {
+        if (!room(body, 220)) body = newPage();
+        const pieces = piecesOf(card);
+        let part, box, owner;
+        function open() { part = card.cloneNode(false); body.appendChild(part); owner = null; }
+        function add(a) {
+            if (!a.box) { a.nodes.forEach(function (n) { part.appendChild(n); }); owner = null; return; }
+            if (owner !== a.box) { box = a.box.cloneNode(false); part.appendChild(box); owner = a.box; }
+            a.nodes.forEach(function (n) { box.appendChild(n); });
+        }
+        open();
+        pieces.forEach(function (a) {
+            add(a);
+            if (fits(body)) return;
+            a.nodes.forEach(function (n) { n.remove(); });
+            if (a.box && !box.childNodes.length) box.remove();
+            if (!part.childNodes.length) part.remove();
+            if (body.childNodes.length) body = newPage();
+            open(); add(a);
+            // one block taller than a whole page is scaled down rather than cut
+            for (let z = 0.95; !fits(body) && z >= 0.4; z -= 0.05) part.style.zoom = z;
+        });
+        return body;
+    }
+
+    function place(card, body) {
+        body.appendChild(card); fitWidth(card);
+        if (fits(body)) return body;
+        card.remove();
+        const last = body.lastElementChild;
+        const banner = last && last.classList.contains('topic-banner') ? last : null;
+        if (body.childNodes.length > (banner ? 1 : 0)) {
+            const next = newPage();
+            if (banner) next.appendChild(banner);
+            next.appendChild(card);
+            if (fits(next)) return next;
+            card.remove();
+            body = next;
+        }
+        return split(card, body);
+    }
+
+    function build() {
+        let toc = document.getElementById('toc-body');
+        const rows = Array.from(toc.children);
+        toc.textContent = '';
+        rows.forEach(function (r) {
+            toc.appendChild(r);
+            if (fits(toc)) return;
+            const s = newSheet();
+            toc.closest('.sheet').after(s);
+            toc = s.querySelector('.pg-content');
+            toc.appendChild(r);
+        });
+
+        let body = newPage();
+        sections.forEach(function (sec) {
+            const banner = el('topic-banner',
+                (sec.parent ? '<div class="banner-parent">' + sec.parent + '</div>' : '') + 'Section ' + sec.num + ': ' + sec.name);
+            banner.style.setProperty('--bg', sec.pal.bg);
+            banner.style.setProperty('--acc', sec.pal.acc);
+            if (!room(body, 260)) body = newPage();
+            body.appendChild(banner);
+            sec.items.forEach(function (item, i) {
+                const card = createCard(item, sec.parent ? sec.parent + ' › ' + sec.name : sec.name, i, sec.pal);
+                if (window.renderMathInElement) {
+                    window.renderMathInElement(card, { throwOnError: false, delimiters: [
+                        { left: '$$', right: '$$', display: true }, { left: '\\[', right: '\\]', display: true },
+                        { left: '$', right: '$', display: false }, { left: '\\(', right: '\\)', display: false }] });
+                }
+                body = place(card, body);
+            });
+        });
+        document.querySelectorAll('.sheet').forEach(function (s, i) {
+            const n = s.querySelector('.pg-num');
+            if (n) n.textContent = 'Page ' + (i + 1);
+        });
+    }
+
+    async function start() {
+        const fonts = Promise.all(Array.from(document.fonts, function (f) { return f.load().catch(function () {}); }));
+        await Promise.race([fonts, new Promise(function (r) { setTimeout(r, 8000); })]);
+        try { build(); }
+        finally { document.getElementById('kaeri-loading').style.display = 'none'; }
+        requestAnimationFrame(function () { requestAnimationFrame(function () { window.print(); }); });
+    }
+    // 'load' fires after the deferred KaTeX scripts have run
+    if (document.readyState === 'complete') start(); else window.addEventListener('load', start);
+}
+
 // ── FULL BRANDED A4 PRINT DOCUMENT (GENERIC DESIGN + ALL IMPROVEMENTS) ──
 function _buildFullPrintDocument(course, term, sessionType, sections, date) {
     const identity  = _courseIdentity(course);
@@ -9333,7 +10238,7 @@ const qrUrl = 'https://quickchart.io/qr?text=' + encodeURIComponent(platformUrl)
         </div>`;
     });
 
-    const sectionsJSON = JSON.stringify(sections);
+    const sectionsJSON = JSON.stringify(sections).replace(/</g, '\\u003c');   // text can never close the <script> tag
     const currentYear = new Date().getFullYear();
 
     // Cover: Main topic / Subtopic (flashcard kits)
@@ -9350,7 +10255,7 @@ const qrUrl = 'https://quickchart.io/qr?text=' + encodeURIComponent(platformUrl)
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=794">
 <title>Kaeri EdTech · ${course} ${termLabel} · ${sessInfo.title}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -9403,14 +10308,41 @@ const qrUrl = 'https://quickchart.io/qr?text=' + encodeURIComponent(platformUrl)
     .ans { font-size:12px; font-weight:500; background:#f0faf4; padding:7px 11px; border-radius:6px; margin-bottom:7px; border-left:4px solid var(--acc); }
     .expl { background:#f4f4fa; padding:6px 10px; font-size:11px; border-left:3px solid var(--acc); border-radius:0 5px 5px 0; }
     .topic-banner { background:var(--bg); color:var(--acc); padding:8px 13px; border-left:6px solid var(--acc); font-weight:700; margin-bottom:12px; }
-    .kaeri-table-wrap { margin:8px 0 10px; border:1px solid #c0c0e0; border-radius:6px; overflow:hidden; }
+    .kaeri-table-wrap { break-inside:avoid; page-break-inside:avoid; margin:8px 0 10px; border:1px solid #c0c0e0; border-radius:6px; overflow:visible; }
     .kaeri-table { border-collapse:collapse; width:100%; font-size:inherit; line-height:1.4; }
     .kaeri-table th { background:var(--bg,#e8eaf6); color:var(--acc,#1a237e); font-weight:800; font-size:0.92em; padding:5px 8px; border-bottom:2px solid var(--acc,#1a237e); vertical-align:bottom; }
     .kaeri-table td { padding:5px 8px; border-bottom:1px solid #e1e1f0; vertical-align:top; font-weight:500; color:#333; }
     .kaeri-table tbody tr:nth-child(even) td { background:#f7f7fc; }
     .kaeri-table tbody tr:last-child td { border-bottom:none; }
     .kaeri-table tr { break-inside:avoid; page-break-inside:avoid; }
+    .kp-wrap { break-inside:avoid; page-break-inside:avoid; margin:8px 0 10px; }
+    .kp-cross { font-weight:700; margin:0 0 4px; }
+    .kaeri-punnett-grid { width:auto; margin:0 auto; }
+    .kaeri-punnett-grid th, .kaeri-punnett-grid td { text-align:center; min-width:34px; font-weight:700; }
+    .kaeri-punnett-grid td.kp-cell { background:#fff !important; color:#000 !important; border:1px solid #888; }
+    .kaeri-punnett-grid tbody th { background:var(--bg,#e8eaf6); border-right:2px solid var(--acc,#1a237e); }
+    .kp-a1, .kp-a2 { color:#000 !important; }
+    .kp-legend { display:none; }
+    .kp-ratio { font-weight:700; margin-top:6px; }
+    .kp-note, .kp-error { font-size:0.8em; color:#555; margin-top:4px; }
+    .kp-sr { display:none; }
     .katex-display { overflow-x: auto; overflow-y: hidden; padding-bottom: 5px; }
+    /* ── readability ── */
+    html { -webkit-text-size-adjust:100%; text-size-adjust:100%; }
+    .pg-content { display:block; }
+    .q-card { margin:0 0 12px; border-color:#b9b9cc; box-shadow:none; color:#1a1a1a; line-height:1.55; }
+    .q-head { font-size:11px; color:color-mix(in srgb, var(--acc) 50%, #000) !important; }
+    .q-text { font-size:15px; font-weight:600; line-height:1.5; }
+    .ans { font-size:14px; line-height:1.55; }
+    .expl { font-size:13.5px; line-height:1.6; background:#fff; color:#1a1a1a; padding:4px 0 2px 12px; }
+    .expl-label { display:block; font-weight:800; font-size:11.5px; color:color-mix(in srgb, var(--acc) 50%, #000) !important; }
+    .expl h2, .expl h3, .q-text h2, .q-text h3, .ans h2, .ans h3 { color:#111435 !important; font-size:1.05em; margin:8px 0 2px !important; }
+    .expl blockquote, .ans blockquote { color:#333 !important; font-style:normal !important; margin:6px 0 !important; border-left-color:var(--acc) !important; }
+    .topic-banner { color:#111435; font-size:14px; }
+    .banner-parent { font-size:11px; }
+    .kaeri-table { font-size:13px; }
+    .kaeri-table th { color:#111435; }
+    .kaeri-table td { color:#1a1a1a; overflow-wrap:break-word; }
 </style>
 </head>
 <body>
@@ -9453,7 +10385,7 @@ const qrUrl = 'https://quickchart.io/qr?text=' + encodeURIComponent(platformUrl)
 <div class="sheet">
     <div class="pg-header"><span class="brand"><i class="brand-mark hd"></i>KAERI EDTECH</span><span class="meta">${course} · ${termLabel}</span></div>
     <div class="pg-footer"><span>© ${currentYear} Kaeri EdTech</span><span class="pg-num">Page 2</span></div>
-    <div class="pg-content">
+    <div class="pg-content" id="toc-body">
         <div class="sec-title">Table of Contents &mdash; ${sections.length} Section${sections.length !== 1 ? 's' : ''}</div>
         ${tocRows}
         <div class="how-to-box">
@@ -9505,55 +10437,7 @@ const qrUrl = 'https://quickchart.io/qr?text=' + encodeURIComponent(platformUrl)
     const sessTitle = '${sessInfo.title}';
 
     // Markdown parser — the exact functions from the main engine (tables included), embedded verbatim
-    ${[kaeriConvertTables, _kaeriInline, parseKaeriMarkdown].map(function (f) { return f.toString(); }).join(String.fromCharCode(10))}
-
-    // Pagination setup
-    const MM = 3.7795275591;
-    const PAGE_H = 297 * MM;
-    const TOP = 32 * MM;
-    const BOT = 27 * MM;
-    const CONT_H = PAGE_H - TOP - BOT - 22;
-    const CONT_W = (210 - 28) * MM;
-    const GAP = 10;
-
-    const root = document.getElementById('dynamic-content');
-    const sb = document.createElement('div');
-    sb.style.cssText = 'position:fixed;top:-9999px;left:-9999px;width:' + CONT_W + 'px;visibility:hidden;pointer-events:none;font-family:Inter,Arial,sans-serif;';
-    document.body.appendChild(sb);
-
-    let pageCount = 2; // cover=1, TOC=2
-    function newPage() {
-        pageCount++;
-        const sheet = document.createElement('div');
-        sheet.className = 'sheet';
-        sheet.innerHTML = '<div class="pg-header"><span class="brand"><i class="brand-mark hd"></i>KAERI EDTECH</span><span class="meta">' + courseName + ' · ' + termLabel + ' · ' + sessTitle + '</span></div>' +
-                          '<div class="pg-footer"><span>© ${currentYear} Kaeri EdTech. All rights reserved.</span><span class="pg-num">Page ' + pageCount + '</span></div>' +
-                          '<div class="pg-content" id="pg-' + pageCount + '"></div>';
-        root.appendChild(sheet);
-        return { el: sheet.querySelector('#pg-' + pageCount), used: 0 };
-    }
-
-    function measure(el) {
-        sb.innerHTML = '';
-        const clone = el.cloneNode(true);
-        clone.style.width = '100%';
-        sb.appendChild(clone);
-        return clone.offsetHeight + 5;
-    }
-
-    function place(el, state, gap = GAP) {
-        const h = measure(el);
-        const g = state.used > 0 ? gap : 0;
-        if (state.used + h + g > CONT_H) state = newPage();
-        if (state.used > 0) {
-            const spacer = document.createElement('div');
-            spacer.style.height = gap + 'px';
-            state.el.appendChild(spacer);
-        }
-        state.el.appendChild(el);
-        state.used += h + (state.used > 0 ? gap : 0);
-        return state;
-    }
+    ${[kaeriConvertTables, _kaeriInline, parseKaeriMarkdown, kaeriKitMd, kaeriKitRun].map(function (f) { return f.toString(); }).join(String.fromCharCode(10))}
 
     function createCard(item, secName, idx, pal) {
         const card = document.createElement('div');
@@ -9563,7 +10447,7 @@ const qrUrl = 'https://quickchart.io/qr?text=' + encodeURIComponent(platformUrl)
 
         let qText = '', ansHtml = '', explHtml = '';
         if (sessionType === 'mcq') {
-            qText = parseKaeriMarkdown(item.q || '');
+            qText = kaeriKitMd(item.q || '');
             var opts = item.options || [];
             var optsHtml = '<div style="margin:8px 0 10px 0;">';
             for (var i = 0; i < opts.length; i++) {
@@ -9571,23 +10455,23 @@ const qrUrl = 'https://quickchart.io/qr?text=' + encodeURIComponent(platformUrl)
                 var isCorrect = (i === item.correct);
                 if (isCorrect) {
                     optsHtml += '<div style="padding:5px 10px;margin:3px 0;background:#e8f5e9;border-left:4px solid #28a745;border-radius:0 4px 4px 0;font-weight:700;color:#1e3a2f;">'
-                        + letter + '. ' + parseKaeriMarkdown(opts[i])
+                        + letter + '. ' + kaeriKitMd(opts[i])
                         + ' <span style="color:#28a745;">✓</span></div>';
                 } else {
                     optsHtml += '<div style="padding:5px 10px;margin:3px 0;color:#444;">'
-                        + letter + '. ' + parseKaeriMarkdown(opts[i]) + '</div>';
+                        + letter + '. ' + kaeriKitMd(opts[i]) + '</div>';
                 }
             }
             optsHtml += '</div>';
             qText += optsHtml;
             ansHtml = '<strong>Answer:</strong> ' + String.fromCharCode(65 + item.correct);
-            explHtml = parseKaeriMarkdown(item.explanation || 'No additional explanation.');
+            explHtml = kaeriKitMd(item.explanation || 'No additional explanation.');
         } else if (sessionType === 'shortAnswer') {
-            qText = parseKaeriMarkdown(item.q || '');
+            qText = kaeriKitMd(item.q || '');
             ansHtml = '<strong>Keywords:</strong> ' + (item.keywords || []).join(', ');
-            explHtml = parseKaeriMarkdown(item.explanation || 'No additional explanation.');
+            explHtml = kaeriKitMd(item.explanation || 'No additional explanation.');
         } else if (sessionType === 'essay') {
-            qText = parseKaeriMarkdown(item.q || '');
+            qText = kaeriKitMd(item.q || '');
             var eOpts = item.options || [];
             var eOptsHtml = '<div style="margin:8px 0 10px 0;">';
             for (var j = 0; j < eOpts.length; j++) {
@@ -9595,20 +10479,20 @@ const qrUrl = 'https://quickchart.io/qr?text=' + encodeURIComponent(platformUrl)
                 var eIsCorrect = (j === item.correct);
                 if (eIsCorrect) {
                     eOptsHtml += '<div style="padding:5px 10px;margin:3px 0;background:#e8f5e9;border-left:4px solid #28a745;border-radius:0 4px 4px 0;font-weight:700;color:#1e3a2f;">'
-                        + eLetter + '. ' + parseKaeriMarkdown(eOpts[j])
+                        + eLetter + '. ' + kaeriKitMd(eOpts[j])
                         + ' <span style="color:#28a745;">✓</span></div>';
                 } else {
                     eOptsHtml += '<div style="padding:5px 10px;margin:3px 0;color:#444;">'
-                        + eLetter + '. ' + parseKaeriMarkdown(eOpts[j]) + '</div>';
+                        + eLetter + '. ' + kaeriKitMd(eOpts[j]) + '</div>';
                 }
             }
             eOptsHtml += '</div>';
             qText += eOptsHtml;
             ansHtml = '<strong>Answer:</strong> ' + String.fromCharCode(65 + item.correct);
-            explHtml = parseKaeriMarkdown(item.explanation || 'No additional explanation.');
+            explHtml = kaeriKitMd(item.explanation || 'No additional explanation.');
         } else { // flashcard
-            qText = parseKaeriMarkdown(item.front || '');
-            ansHtml = parseKaeriMarkdown(item.back || '');
+            qText = kaeriKitMd(item.front || '');
+            ansHtml = kaeriKitMd(item.back || '');
             explHtml = '';
         }
 
@@ -9621,67 +10505,7 @@ const qrUrl = 'https://quickchart.io/qr?text=' + encodeURIComponent(platformUrl)
         return card;
     }
 
-    function build() {
-        let state = newPage();
-        for (let sec of sectionsData) {
-            const banner = document.createElement('div');
-            banner.className = 'topic-banner';
-            banner.style.backgroundColor = sec.pal.bg;
-            banner.style.color = sec.pal.acc;
-            banner.style.borderLeftColor = sec.pal.acc;
-            banner.innerHTML = (sec.parent ? '<div style="font-size:9px;font-weight:700;letter-spacing:0.5px;opacity:0.85;margin-bottom:2px;">MAIN TOPIC · ' + sec.parent.toUpperCase() + '</div>' : '')
-                             + '<div class="banner-text">SECTION ' + sec.num + ': ' + sec.name.toUpperCase() + '</div>';
-            state = place(banner, state, 0);
-            sec.items.forEach((item, idx) => {
-                const card = createCard(item, sec.parent ? sec.parent + ' › ' + sec.name : sec.name, idx, sec.pal);
-                state = place(card, state, 10);
-            });
-        }
-    }
-
-    function renderMathAndPrint() {
-        if (typeof renderMathInElement !== 'undefined') {
-            renderMathInElement(document.body, {
-                delimiters: [
-                    {left: '$$', right: '$$', display: true},
-                    {left: '$', right: '$', display: false},
-                    {left: '\\\\(', right: '\\\\)', display: false},
-                    {left: '\\\\[', right: '\\\\]', display: true}
-                ],
-                throwOnError: false
-            });
-        }
-        setTimeout(() => {
-            const loading = document.getElementById('kaeri-loading');
-            if (loading) loading.style.display = 'none';
-            if (sb.parentNode) sb.parentNode.removeChild(sb);
-            requestAnimationFrame(() => requestAnimationFrame(() => window.print()));
-        }, 200);
-    }
-
-    let timeoutId = setTimeout(() => {
-        console.warn('Font loading timeout – forcing print');
-        renderMathAndPrint();
-    }, 3000);
-
-    if (document.fonts && document.fonts.ready) {
-        document.fonts.ready.then(() => {
-            clearTimeout(timeoutId);
-            build();
-            renderMathAndPrint();
-        }).catch(err => {
-            console.warn(err);
-            clearTimeout(timeoutId);
-            build();
-            renderMathAndPrint();
-        });
-    } else {
-        window.addEventListener('load', () => {
-            clearTimeout(timeoutId);
-            build();
-            renderMathAndPrint();
-        });
-    }
+    kaeriKitRun(sectionsData, createCard, courseName + ' · ' + termLabel + ' · ' + sessTitle);
 })();
 </script>
 </body>
@@ -10727,6 +11551,16 @@ function navigate(route, opts) {
 }
 
 function applyRoute(route) {
+    const qf = document.getElementById('quiz-form');
+    if (currentCourse && currentTerm && document.body.classList.contains('view-course') && qf && qf.innerHTML.trim()) {
+        try { history.pushState({ course: currentCourse, term: currentTerm }, '', buildURL({ course: currentCourse, term: currentTerm })); } catch (e) {}
+        const exit = document.getElementById('exit-modal');
+        if (typeof overlayStack !== 'undefined' && overlayStack.length > 0) closeOverlay(overlayStack[overlayStack.length - 1].el);
+        else if (_docViewerOpen()) closeDocViewer();
+        else if (exit && exit.classList.contains('show')) closeExitModal();
+        else exitQuiz();
+        return;
+    }
     // Topmost overlay absorbs Escape/Back first.
     if (typeof overlayStack !== 'undefined' && overlayStack.length > 0) {
         closeOverlay(overlayStack[overlayStack.length - 1].el);
@@ -10880,7 +11714,7 @@ function exitQuiz() {
         const m = document.getElementById('exit-modal');
         if (m) { m.classList.add('show'); return; }
     }
-    _leaveQuiz();
+    _goUp();
 }
 function closeExitModal() {
     const m = document.getElementById('exit-modal');
@@ -10888,7 +11722,7 @@ function closeExitModal() {
 }
 function confirmExitQuiz() {
     closeExitModal();
-    _leaveQuiz();
+    _goUp();
 }
 
 // Keep the strip's TTS icon in sync with the existing reader toggle
@@ -11439,6 +12273,12 @@ if (!_IS_SW) (function () {
             msg = 'Open Kaeri in Chrome (or Safari on iPhone) first, then tap Download the app again.';
         } else if (isIOS()) {
             msg = 'Tap the Share button, then Add to Home Screen.';
+        } else if (!/android/i.test(ua) && /firefox/i.test(ua)) {
+            msg = 'Firefox on a computer cannot install apps. Open Kaeri in Chrome or Edge to install it.';
+        } else if (!/android/i.test(ua) && /safari/i.test(ua) && !/chrome|chromium|edg|opr/i.test(ua)) {
+            msg = 'In Safari, open the File menu and choose Add to Dock.';
+        } else if (!/android/i.test(ua)) {
+            msg = 'Click the install icon at the right end of the address bar, or open the browser menu and choose Install Kaeri EdTech.';
         } else {
             msg = 'Open your browser menu (the three dots) and tap Install app or Add to Home screen.';
         }
@@ -11518,3 +12358,43 @@ if (!_IS_SW) (function () {
     const go = function () { try { start(); } catch (e) { console.warn('[PWA] could not start:', e); } };
     if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
 })();
+
+// === NAVIGATION: every Back / Exit goes up exactly one screen ===
+let _fcScreen = '', _fcFrom = 'list';
+(function () {
+    const tag = function (name, before) {
+        const orig = window[name];
+        if (typeof orig !== 'function') return;
+        window[name] = function () { before.apply(null, arguments); return orig.apply(this, arguments); };
+    };
+    tag('renderFlashcardTopics', function () { _fcScreen = 'decks'; });
+    tag('renderFlashcardSubtopics', function () { _fcScreen = 'list'; });
+    tag('showFlashcardModeSelection', function () { _fcScreen = 'mode'; });
+    tag('startFlashcards', function () { if (_fcScreen !== 'session') _fcFrom = _fcScreen; _fcScreen = 'session'; });
+})();
+
+function _fcReadNext(topic) { if (!blockDemo('flashcard')) startFlashcards(topic, 'linear'); }
+function _fcBackToList() { renderFlashcardSubtopics(_topicParent(currentFlashcardTopic)); }
+
+function _goUp() {
+    const qf = document.getElementById('quiz-form');
+    const running = _stripState.total > 0;
+    stopReading();
+    document.getElementById('result').innerHTML = '';
+    updateProgress(0, 0);
+    window.scrollTo(0, 0);
+    if (currentQuizType === 'flashcard') {
+        if (_fcScreen === 'session') return _fcFrom === 'mode' ? showFlashcardModeSelection(currentFlashcardTopic) : _fcBackToList();
+        if (_fcScreen === 'mode') return _fcBackToList();
+        if (_fcScreen === 'list' && Object.keys(_groupFlashcardTopics(currentFlashcardTopics)).length > 1) return renderFlashcardTopics();
+    } else if (currentQuizType === 'mcq' || currentQuizType === 'mcqMenu' || currentQuizType === 'mcqDemoUnit') {
+        return renderMcqEntry();
+    } else if (/^mcq(SubMenu|Setup|DemoSub)$/.test(currentQuizType)) {
+        const step = qf.querySelector('[onclick="mcqSubBack()"], [onclick="renderDemoUnitPicker()"]');
+        return step ? step.click() : renderMcqEntry();
+    } else if (currentQuizType === 'essay' && running) {
+        return renderEssaySimulation();
+    }
+    _fcScreen = '';
+    _leaveQuiz();          // top of a study mode: back to the term's mode buttons
+}
