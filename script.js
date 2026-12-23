@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.23-pwa26';
+const KAERI_APP_VERSION = '2026.12.23-pwa31';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -398,7 +398,7 @@ const KAERI_CONFIG = {
     // ─── THE ONLY TWO ACTIVE BACKENDS ───
     
     // 1. Gatekeeper Backend (Auth, Docs, Analytics)
-    gatekeeperUrl:      "https://script.google.com/macros/s/AKfycbyiUoOstDK__mVvnvvLaWzjyfE4Yf1Hxe0J8RJD21Suoe4I1b7MUkWnmu9G_ntB5d_w/exec",
+    gatekeeperUrl:      "https://script.google.com/macros/s/AKfycbwRmBTUA28fwMiL0yQ6hKsurrrJv85XVodn3eNSu_YPh1FNAHfaCVpXgyfQ4iz1cLDDaA/exec",
     
     // 2. AMB-PAY Backend (Payments, Config, Bridge)
     ambPayUrl:          "https://script.google.com/macros/s/AKfycbzeN2ZWwnBReNQnvu_1GUr6qZMGmTNUi2e7-byJnFtkJRs6st2LyGyAgBKDwaP9jv5S/exec",
@@ -1400,7 +1400,7 @@ const _modeLoadFailed = {};   // termKey → { mcq, essay, flashcard, documents 
 const _docsLocked = {};      // termKey → number of documents the server is hiding from free users (undefined = not hidden)
 const _videosLocked = {};    // same for videos
 /** The student's session for list/thumbnail requests, or undefined in free mode. */
-function _sessionForDocs() { return (hasFullAccess && userCode && userEmail) ? { code: userCode, email: userEmail } : undefined; }
+function _sessionForDocs() { return (hasFullAccess && userCode && userEmail) ? { code: userCode, email: userEmail, device_fp: deviceFP || localStorage.getItem('device_fp') || '' } : undefined; }
 const _docsCache = {};        // termKey → documents list from the Gatekeeper ([] = this term has none)
 const _videosCache = {};      // termKey → videos list from the Gatekeeper ([] = this term has none)
 
@@ -1566,6 +1566,7 @@ async function _fetchDocsForTerm(termKey, course, term) {
             : [];
         if (d.locked) _docsLocked[termKey] = Number(d.count) || 0; else delete _docsLocked[termKey];
         _docsCache[termKey] = list;
+        _rememberDocs(termKey, list);
         _setModeFailed(termKey, 'documents', false);
         return list;
     } catch (e) {
@@ -2180,15 +2181,66 @@ function _isDefinitiveDenial(v) {
     return !!v && (v.code === 'SESSION_INVALID' || v.code === 'SCOPE_DENIED' ||
         /revoked|expired|mismatch|not found|denied|unavailable|different account/i.test(String(v.message || '')));
 }
-function _localExpiryValid() {
-    const e = parseInt(localStorage.getItem(`expiry_${currentTermKey}`), 10);
-    return !!e && Date.now() < e;
+// ── Offline lease: a server-signed pass that lets saved files open without internet ──
+const LEASE_PUBLIC_KEY = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvu8CIXX3/M+7TmVXLxfOXTBr+G8goIcfnYt4H0PGM6ZXZeNq87R+zrErNWXZCD6KOF9/d8Uj35cnaZikTU8I6jsNTeVU20ZBKaBsY5MeeZRiOk4bK+c6MgOiMYLBTlQ+Ds7r0Lp4XmF4ef/TvQpUjwFvBa7JrtYkSc2IhEWZ/OmYFuvnonxx/qNN+E/Q6Y1PVdif5bTz1PjzjQ8xDJj0cXHO5zcr1TbfQ5LQIYDH7WAe9TqN7b0gBL8kEEpNWMZRCX43x1cOiWeWupT9vnsa09vkWnV9WCd2Yje2YEOMG7QHJU/fvWgsyuOW5SfgTOppZUc/O9J0J3Mgp9IwWYauSQIDAQAB';
+const _CLOCK_SLACK = 10 * 60 * 1000;
+
+function _b64uBytes(t) {
+    t = t.replace(/-/g, '+').replace(/_/g, '/');
+    return _b64ToBytes(t + '==='.slice((t.length + 3) % 4));
 }
 
+/** True only for a genuine, unexpired lease for this code, email and device. */
+async function _localExpiryValid() {
+    try {
+        const [payload, sig] = (localStorage.getItem(`lease_${currentTermKey}`) || '').split('.');
+        if (!sig) return false;
+        const key = await crypto.subtle.importKey('spki', _b64ToBytes(LEASE_PUBLIC_KEY), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+        if (!(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, _b64uBytes(sig), new TextEncoder().encode(payload)))) return false;
+        const p = JSON.parse(new TextDecoder().decode(_b64uBytes(payload)));
+        const now = Date.now(), seen = Number(localStorage.getItem('lease_seen')) || 0;
+        if (now < Math.max(seen, p.iat) - _CLOCK_SLACK) return false;      // phone clock was turned back
+        localStorage.setItem('lease_seen', String(Math.max(seen, now)));
+        return now < p.exp && p.c === userCode
+            && p.e === String(userEmail || '').toLowerCase().trim()
+            && p.d === String(deviceFP || localStorage.getItem('device_fp') || '').trim();
+    } catch (e) { return false; }
+}
+
+function _storeLease(lease, termKey) {
+    if (lease === '') localStorage.removeItem(`lease_${termKey}`);
+    if (!lease) return;
+    localStorage.setItem(`lease_${termKey}`, lease);
+    localStorage.setItem('lease_seen', String(Date.now()));
+}
+
+function showLeaseExpired() {
+    if (document.getElementById('lease-modal')) return;
+    const box = document.createElement('div');
+    box.id = 'lease-modal';
+    box.setAttribute('role', 'dialog');
+    box.style.cssText = 'position:fixed; inset:0; z-index:100000; background:rgba(0,0,0,0.75); display:flex; align-items:center; justify-content:center; padding:20px;';
+    box.innerHTML = '<div style="background:#2b3a55; color:#fff; border-radius:12px; padding:24px; max-width:340px; text-align:center;">'
+        + '<h3>⏳ Offline access has expired</h3><p>You are still on Full Access. Your offline period has ended, so please reverify to view your saved files. They are still on this device.</p>'
+        + '<button type="button" class="restart-button" data-verify>Verify now</button> <button type="button" class="restart-button" data-close>Close</button></div>';
+    box.querySelector('[data-close]').onclick = () => box.remove();
+    box.querySelector('[data-verify]').onclick = async () => {
+        if (!navigator.onLine) { showAppNotification('📡 Connect to the internet, then tap Verify now again.', 'warning', 4000); return; }
+        await silentRevalidation();
+        const ok = await _localExpiryValid();
+        box.remove();
+        if (ok && currentQuizType === 'offline') renderOfflineFiles();
+        if (ok) showAppNotification('✅ Verified. You can view your saved files again.', 'info', 3000);
+        else if (hasFullAccess) showAppNotification('⚠️ Could not verify. Try again, or enter your code again on this device.', 'warning', 6000);
+    };
+    document.body.appendChild(box);
+}
+window.addEventListener('online', () => { silentRevalidation(); });
 async function clearOfflineDocs() {
+    let ok = true;
     try {
         const db = await getDb();
-        await new Promise((resolve) => {
+        ok = await new Promise((resolve) => {
             const tx = db.transaction(STORE_NAME, 'readwrite');
             tx.objectStore(STORE_NAME).clear();
             tx.oncomplete = () => resolve(true);
@@ -2196,11 +2248,141 @@ async function clearOfflineDocs() {
             tx.onabort = () => resolve(false);
         });
         try { db.close(); } catch (e) {}
-        try { if ('caches' in window) { await caches.delete('kaeri-video-chunks-v1'); await caches.delete(UV_CACHE); } } catch (e) {}   // saved video chunks (service worker in script.js)
-        console.log("Offline document cache purged.");
-    } catch (e) {
-        console.error("Failed to clear offline cache", e);
+    } catch (e) { ok = false; console.error("Failed to clear offline database", e); }
+    // Saved document and video chunks live in Cache Storage, not IndexedDB
+    try { if ('caches' in window) { await caches.delete('kaeri-video-chunks-v1'); await caches.delete(UV_CACHE); } }
+    catch (e) { ok = false; console.error("Failed to clear offline cache", e); }
+    return ok;
+}
+
+// ── OFFLINE FILES screen (main menu button) ──
+function _rememberDocs(termKey, list) {
+    try { if (list && list.length) localStorage.setItem('kaeri_docs_' + termKey, JSON.stringify(list)); } catch (e) {}
+}
+function _storedList(key, memory) {
+    if (memory && memory.length) return memory;
+    try { const a = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+}
+
+async function _cacheUrls(name) {
+    try {
+        if (!('caches' in window)) return [];
+        return (await (await caches.open(name)).keys()).map(r => r.url);
+    } catch (e) { return []; }
+}
+
+async function _idbKeys() {
+    let db = null;
+    try {
+        db = await getDb();
+        return await new Promise((resolve) => {
+            const req = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAllKeys();
+            req.onsuccess = () => resolve((req.result || []).map(String));
+            req.onerror = () => resolve([]);
+        });
+    } catch (e) { return []; }
+    finally { try { if (db) db.close(); } catch (e) {} }
+}
+
+async function renderOfflineFiles() {
+    const container = document.getElementById('quiz-form');
+    const termKey = currentTermKey;
+    currentQuizType = 'offline';
+    updateProgress(0, 0);
+    document.getElementById('result').innerHTML = '';
+    container.innerHTML = '<p style="text-align:center; padding:30px;">Checking this device...</p>';
+
+    const keys = await _idbKeys(), docUrls = await _cacheUrls(UV_CACHE), vidUrls = await _cacheUrls('kaeri-video-chunks-v1');
+    const items = [];
+    for (const d of _storedList('kaeri_docs_' + termKey, _docsCache[termKey])) {
+        const id = String(d.fileId), mark = '/__kdoc__/' + encodeURIComponent(id) + '/';
+        const info = await _uvSavedInfo(d.fileId);
+        const full = keys.includes(id) || !!(info && info.complete);
+        if (full || docUrls.some(u => u.includes(mark))) items.push({ video: false, id: id, title: d.title, type: d.type || '', full: full });
     }
+    for (const v of _storedList('kaeri_videos_' + termKey, _videosCache[termKey])) {
+        const id = String(v.fileId), enc = encodeURIComponent(id);
+        const parts = vidUrls.filter(u => u.includes('/__kchunk__/' + enc + '/')).length;
+        let full = keys.includes('vid_' + id);
+        if (!full && parts) {
+            try {
+                const hit = await (await caches.open('kaeri-video-chunks-v1')).match(vidUrls.find(u => u.endsWith('/__kmeta__/' + enc)));
+                if (hit) full = parts >= Math.ceil((await hit.json()).total / _VID_CHUNK);
+            } catch (e) {}
+        }
+        if (full || parts) items.push({ video: true, id: id, title: v.title, full: full });
+    }
+    const expired = hasFullAccess && items.length > 0 && !(await _localExpiryValid());
+    if (currentQuizType !== 'offline' || currentTermKey !== termKey) return;   // the student moved on
+
+    const card = (it, i) => `
+        <div style="background:#2b3a55; color:#fff; border-radius:10px; padding:15px;">
+            <div style="font-weight:bold; margin-bottom:4px;">${it.video ? '📺' : '📄'} ${_vidEsc(it.title)}</div>
+            <div style="font-size:0.8em; color:#c3cad6; margin-bottom:10px;">${expired ? '⏳ Offline access expired' : it.full ? 'Saved on this device' : 'Partly saved'}</div>
+            <button type="button" class="restart-button" data-view="${i}">👁️ View</button>
+            <button type="button" class="restart-button" data-del="${i}">🗑️ Delete</button>
+        </div>`;
+    const section = (heading, video) => {
+        const cards = items.map((it, i) => it.video === video ? card(it, i) : '').join('');
+        return cards ? `<h3 style="margin:16px 0 8px;">${heading}</h3><div style="display:grid; gap:12px;">${cards}</div>` : '';
+    };
+    container.innerHTML = `<h2 style="text-align:center;">💾 Offline Files</h2>
+        <p style="text-align:center;">${_vidEsc(currentCourse)} · Term ${_vidEsc(String(currentTerm).replace(/^T/i, ''))}</p>
+        ${expired ? '<div style="text-align:center; margin-bottom:8px;"><p>⏳ Your offline access has expired.</p><button type="button" class="restart-button" onclick="showLeaseExpired()">Reverify</button></div>' : ''}
+        ${items.length ? section('Documents', false) + section('Videos', true) : '<p style="text-align:center; padding:20px;">No offline files for this course and term.</p>'}
+        <div style="text-align:center; margin-top:20px;">
+            <button type="button" class="restart-button" onclick="exitQuiz()">⬅ Back to Menu</button>
+            <button type="button" class="restart-button" onclick="deleteOfflineFiles()">🗑️ Delete all (every course)</button>
+        </div>`;
+    // View goes through the normal openers, so the usual access checks apply
+    container.querySelectorAll('[data-view]').forEach(b => {
+        b.onclick = () => { const it = items[Number(b.dataset.view)]; if (it.video) attemptOpenVideo(it.id, it.title); else attemptOpenDoc(it.id, it.title, it.type); };
+    });
+    container.querySelectorAll('[data-del]').forEach(b => {
+        b.onclick = () => deleteOfflineItem(items[Number(b.dataset.del)]);
+    });
+}
+
+async function deleteOfflineItem(it) {
+    if (!confirm('Delete "' + it.title + '" from this device?')) return;
+    closeDocViewer();
+    let ok = true;
+    let db = null;
+    try {
+        db = await getDb();
+        ok = await new Promise((resolve) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            tx.objectStore(STORE_NAME).delete((it.video ? 'vid_' : '') + it.id);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+            tx.onabort = () => resolve(false);
+        });
+    } catch (e) { ok = false; }
+    finally { try { if (db) db.close(); } catch (e) {} }
+    try {
+        if ('caches' in window) {
+            const enc = encodeURIComponent(it.id);
+            const cache = await caches.open(it.video ? 'kaeri-video-chunks-v1' : UV_CACHE);
+            for (const r of await cache.keys()) {
+                const u = r.url;
+                const mine = it.video
+                    ? u.includes('/__kchunk__/' + enc + '/') || u.endsWith('/__kmeta__/' + enc) || u.endsWith('/__kctx__/' + enc)
+                    : u.includes('/__kdoc__/' + enc + '/');
+                if (mine) await cache.delete(r);
+            }
+        }
+    } catch (e) { ok = false; }
+    showAppNotification(ok ? '🗑️ Deleted from this device.' : '⚠️ Could not delete this file. Please try again.', ok ? 'info' : 'warning', 3000);
+    renderOfflineFiles();
+}
+
+/** Remove every saved document and video from this device. Login stays. */
+async function deleteOfflineFiles() {
+    if (!confirm('Delete all saved documents and videos for every course from this device?')) return;
+    closeDocViewer();
+    const ok = await clearOfflineDocs();
+    showAppNotification(ok ? '🗑️ Offline files deleted.' : '⚠️ Some offline files could not be deleted. Please try again.', ok ? 'info' : 'warning', 4000);
+    renderOfflineFiles();
 }
 
 // ── Stage 2: render the PDF with PDF.js (only called AFTER verification succeeds) ──
@@ -3932,10 +4114,9 @@ async function attemptOpenDoc(fileId, title, mimeType) {
 
     // ── 2. OFFLINE: local expiry check (the "bouncer"), then the device copy ──
     if (!navigator.onLine) {
-        const expiry = parseInt(localStorage.getItem(`expiry_${currentTermKey}`), 10);
-        if (!expiry || Date.now() >= expiry) {
+        if (!(await _localExpiryValid())) {
             closeDocViewer();
-            showAppNotification("⏳ Session expired. Connect to internet to verify.", "warning");
+            showLeaseExpired();
             return;
         }
         if (!(await openSaved())) {
@@ -3960,7 +4141,7 @@ async function attemptOpenDoc(fileId, title, mimeType) {
             if (e && e.reply && _uvIsDenial(e.reply)) { _denyDocAccess(_uvNorm(e.reply)); return; }
             // A hiccup (slow network, Apps Script error) must not lock out a paying student:
             // a copy already on the device opens while the local licence is still valid.
-            if (_localExpiryValid() && await openSaved()) return;
+            if (await _localExpiryValid() && await openSaved()) return;
             _docProgressStop();
             closeDocViewer();
             showAppNotification("⚠️ Connection error. Could not load the document.", "error");
@@ -4347,7 +4528,7 @@ async function renderDocuments() {
         const success = data.success || false;
         const _hid = (data.data && data.data.locked) ? (Number(data.data.count) || 0) : undefined;
         if (_hid !== undefined) _docsLocked[currentTermKey] = _hid; else delete _docsLocked[currentTermKey];
-        if (success) { _docsCache[currentTermKey] = documents; applyModeAvailability(); }
+        if (success) { _docsCache[currentTermKey] = documents; _rememberDocs(currentTermKey, documents); applyModeAvailability(); }
         if (success && _hid > 0) {   // the server hides the list from free users: show the count, not the files
             container.innerHTML = _lockedLibraryHtml('📚', currentCourse + ' Library', _hid, 'document');
             return;
@@ -5132,14 +5313,14 @@ async function _vidVerifyOnline(fileId, sessionPayload) {
         const vdata = await vres.json();
         if (vdata.success) allowed = true;
         else if (_isDefinitiveDenial(vdata)) { _vidDenied(vdata); return false; }
-        else allowed = _localExpiryValid();
+        else allowed = await _localExpiryValid();
     } catch (e) {
         if (e && e.name === 'AbortError' && !timedOut) return false;      // the student closed the viewer
-        allowed = _localExpiryValid();
+        allowed = await _localExpiryValid();
     } finally { clearTimeout(vtimer); }
     if (!allowed) {
         closeDocViewer();
-        showAppNotification("⏳ Session expired. Connect to internet to verify.", "warning");
+        showLeaseExpired();
         return false;
     }
     return true;
@@ -5198,9 +5379,9 @@ async function attemptOpenVideo(fileId, title) {
 
     // ── OFFLINE: local expiry check, then a saved copy ──
     if (!navigator.onLine) {
-        if (!_localExpiryValid()) {
+        if (!(await _localExpiryValid())) {
             closeDocViewer();
-            showAppNotification("⏳ Session expired. Connect to internet to verify.", "warning");
+            showLeaseExpired();
             return;
         }
         const legacy = await getOfflineDoc(key);
@@ -5328,6 +5509,7 @@ async function verifyCodeFromModal() {
 
 async function silentRevalidation() {
     if (!hasFullAccess || !userEmail || !userCode) return;
+    const termKey = currentTermKey;
     
     try {
         const response = await fetch(APPS_SCRIPT_URL, {
@@ -5337,10 +5519,12 @@ async function silentRevalidation() {
                 action: 'silent_revalidation',   // Gatekeeper action
                 email: userEmail,
                 code: userCode,
+                device_fp: deviceFP || localStorage.getItem('device_fp') || '',
                 session_token: localStorage.getItem(`token_${currentTermKey}`) || ''
             })
         });
         const result = await response.json();
+        if (result.success) _storeLease(result.data && result.data.lease, termKey);
         if (!result.success) {
             if (!_isDefinitiveSessionFailure(result.message)) {
                 console.warn('Silent revalidation: server hiccup, keeping session', result.message);   // e.g. "Validation error"
@@ -5422,6 +5606,7 @@ function handleSessionExpired(message) {
     localStorage.removeItem(`expiry_${currentTermKey}`);
     localStorage.removeItem(`email_${currentTermKey}`);
     localStorage.removeItem(`code_${currentTermKey}`);
+    localStorage.removeItem(`lease_${currentTermKey}`);
     hasFullAccess = false;
     userEmail = '';
     userCode = '';
@@ -11162,7 +11347,7 @@ function _handleEscapeBack(e) {
 
     switch (currentQuizType) {
         case 'mcq': case 'shortAnswer': case 'essay':
-        case 'mcqEntry': case 'mcqMenu': case 'essayMenu': case 'dashboard': case 'documents': case 'videos':
+        case 'mcqEntry': case 'mcqMenu': case 'essayMenu': case 'dashboard': case 'documents': case 'videos': case 'offline':
             e.preventDefault(); exitQuiz(); return;
         case 'mcqDemoUnit':
             e.preventDefault(); exitQuiz(); return;
