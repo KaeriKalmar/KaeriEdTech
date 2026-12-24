@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.23-pwa33';
+const KAERI_APP_VERSION = '2026.12.24-pwa36';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -721,9 +721,12 @@ function kaeriConvertTables(text, inline, speech) {
         });
         return h + '</tbody></table></div>';
     }
-    function sayCell(c) {
-        // binary strings are read digit by digit, so 0010 is not heard as "ten"
-        return /^[01]{2,}$/.test(c) ? c.split('').join(' ') : c;
+    function sayCell(c, ctx) {
+        // Bit strings are read digit by digit, so 0010 is not heard as "ten".
+        // A cell made only of 0s and 1s is a bit string when it starts with 0 (nobody writes 0010 for ten)
+        // or when its column or row is about bits. Otherwise 10, 11 or 101 is an ordinary number and is read as one.
+        if (!/^[01]{2,}$/.test(c)) return c;
+        return (/^0/.test(c) || /bit|binary|pattern|group/i.test(String(ctx || ''))) ? c.split('').join(' ') : c;
     }
     function joinSpoken(list) {
         return list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
@@ -739,9 +742,9 @@ function kaeriConvertTables(text, inline, speech) {
             head.forEach(function (hd, k) {
                 var cell = r[k] === undefined ? '' : r[k];
                 if (cell === '' || (compare && k === 0)) return;
-                parts.push(compare ? 'for ' + hd + ', ' + sayCell(cell) : (hd ? hd + ', ' : '') + sayCell(cell));
+                parts.push(compare ? 'for ' + hd + ', ' + sayCell(cell, hd + ' ' + (r[0] || '')) : (hd ? hd + ', ' : '') + sayCell(cell, hd + ' ' + (r[0] || '')));
             });
-            s += NL + lead + (compare ? ', ' + sayCell(r[0] || '') : '') + ': ' + parts.join('; ') + '.';
+            s += NL + lead + (compare ? ', ' + sayCell(r[0] || '', head[0]) : '') + ': ' + parts.join('; ') + '.';
         });
         return s + NL + NL + 'That is the end of the table.' + NL;
     }
@@ -2284,6 +2287,124 @@ async function _idbKeys() {
     finally { try { if (db) db.close(); } catch (e) {} }
 }
 
+// ── Offline Files: thumbnails, sizes and the offline-until date ──────────────
+// A thumbnail is kept on the device (IndexedDB key "thumb_<id>", or "thumb_v_<id>" for videos) so the card
+// still shows its picture with no signal. It is looked for in this order: saved on the device, the library's
+// own cache, the Gatekeeper (online only), then the first page of the saved PDF. Nothing is shown from a
+// real document while the offline lease is expired.
+function _leaseExpiryMs() {
+    try {
+        const payload = (localStorage.getItem('lease_' + currentTermKey) || '').split('.')[0];
+        if (!payload) return 0;
+        return Number(JSON.parse(new TextDecoder().decode(_b64uBytes(payload))).exp) || 0;   // display only: _localExpiryValid() decides access
+    } catch (e) { return 0; }
+}
+
+async function _ofFetchThumb(id) {
+    try {
+        const sess = _sessionForDocs();
+        if (!sess) return '';
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 8000);
+        const r = await fetch(DOCS_SCRIPT_URL, {
+            method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'GET_DOCUMENT_THUMBNAIL', file_id: id, session: sess }), signal: ctl.signal
+        });
+        clearTimeout(timer);
+        const res = await r.json();
+        const uri = res && res.success && res.data && res.data.dataUri;
+        return (uri && String(uri).indexOf('data:image') === 0) ? String(uri) : '';
+    } catch (e) { return ''; }
+}
+
+/** First page of a PDF kept on this device, as a small JPEG. Works with no signal. */
+async function _ofPdfThumb(it) {
+    if (it.video || typeof pdfjsLib === 'undefined') return '';
+    let bytes = null;
+    const saved = await _uvSavedInfo(it.id);
+    if (saved && saved.complete) {
+        const kind = (String(saved.meta.mime || '') + ' ' + String(saved.meta.kind || '')).toLowerCase();
+        if (kind.indexOf('pdf') === -1 || saved.meta.total > 30 * 1024 * 1024) return '';
+        const src = new UvSource(it.id, {}, saved.meta, true);
+        try {
+            const parts = [];
+            for (let i = 0; i < src.count; i++) parts.push(await src.chunk(i));
+            bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+        } finally { src.close(); }
+    } else {
+        const legacy = await getOfflineDoc(it.id);
+        if (!legacy) return '';
+        bytes = (typeof legacy === 'string') ? _b64ToBytes(legacy) : new Uint8Array(legacy);
+    }
+    const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+    try {
+        const page = await pdf.getPage(1);
+        const base = page.getViewport({ scale: 1 });
+        const vp = page.getViewport({ scale: 168 / base.width });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+        await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+        return canvas.toDataURL('image/jpeg', 0.7);
+    } finally { try { pdf.destroy(); } catch (e) {} }
+}
+
+async function _ofThumbFor(it) {
+    const key = 'thumb_' + (it.video ? 'v_' : '') + it.id;
+    const mem = it.video ? _vidThumbCache : _docThumbCache;
+    const kept = await getOfflineDoc(key);
+    if (typeof kept === 'string' && kept.indexOf('data:image') === 0) return kept;
+    let uri = mem[it.id] || '';
+    if (!uri && navigator.onLine) uri = await _ofFetchThumb(it.id);
+    if (!uri && !it.video) { try { uri = await _ofPdfThumb(it); } catch (e) { uri = ''; } }
+    if (uri) await saveDocOffline(key, uri);
+    return uri;
+}
+
+function _ofMetaHtml(it) {
+    const status = it.expired ? '⏳ Offline access expired' : it.full ? 'Saved on this device' : 'Partly saved';
+    const bits = [];
+    if (it.size) bits.push(_fmtBytes(it.size));
+    if (!it.expired && it.until) bits.push('Offline until ' + it.until);
+    return '<div class="of-meta">' + status + '</div>' + (bits.length ? '<div class="of-sub">' + _vidEsc(bits.join(' · ')) + '</div>' : '');
+}
+
+function _ofSummaryText(items) {
+    const total = items.reduce((n, it) => n + (it.size || 0), 0);
+    return items.length + ' file' + (items.length === 1 ? '' : 's') + (total ? ' · ' + _fmtBytes(total) + ' on this device' : ' on this device');
+}
+
+/** After the screen is drawn: fill in sizes of older saves, then the pictures, one at a time. */
+async function _ofHydrate(items, container, termKey, canShow) {
+    const alive = () => currentQuizType === 'offline' && currentTermKey === termKey && container.isConnected && !!container.querySelector('.of-card');
+    for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        if (it.size) continue;
+        try {
+            const v = await getOfflineDoc((it.video ? 'vid_' : '') + it.id);
+            const n = v ? (typeof v === 'string' ? Math.round(v.length * 0.75) : (v.byteLength || v.size || 0)) : 0;
+            if (n && alive()) {
+                it.size = n;
+                const m = container.querySelector('[data-info="' + i + '"]'); if (m) m.innerHTML = _ofMetaHtml(it);
+                const s = container.querySelector('#of-summary'); if (s) s.textContent = _ofSummaryText(items);
+            }
+        } catch (e) {}
+        if (!alive()) return;
+    }
+    if (!canShow) return;
+    for (let i = 0; i < items.length; i++) {
+        if (!alive()) return;
+        let uri = '';
+        try { uri = await _ofThumbFor(items[i]); } catch (e) { uri = ''; }
+        if (!uri || !alive()) continue;
+        const box = container.querySelector('[data-thumb="' + i + '"]');
+        if (!box) continue;
+        const img = new Image();
+        img.alt = ''; img.decoding = 'async';
+        img.onload = function () { if (box.isConnected) { box.textContent = ''; box.appendChild(img); } };
+        img.src = uri;
+    }
+}
+
 async function renderOfflineFiles() {
     const container = document.getElementById('quiz-form');
     const termKey = currentTermKey;
@@ -2298,49 +2419,67 @@ async function renderOfflineFiles() {
         const id = String(d.fileId), mark = '/__kdoc__/' + encodeURIComponent(id) + '/';
         const info = await _uvSavedInfo(d.fileId);
         const full = keys.includes(id) || !!(info && info.complete);
-        if (full || docUrls.some(u => u.includes(mark))) items.push({ video: false, id: id, title: d.title, type: d.type || '', full: full });
+        if (full || docUrls.some(u => u.includes(mark))) {
+            items.push({ video: false, id: id, title: d.title, type: (info && info.meta && info.meta.mime) || d.type || '', full: full, size: (info && info.meta && info.meta.total) || 0 });
+        }
     }
     for (const v of _storedList('kaeri_videos_' + termKey, _videosCache[termKey])) {
         const id = String(v.fileId), enc = encodeURIComponent(id);
         const parts = vidUrls.filter(u => u.includes('/__kchunk__/' + enc + '/')).length;
-        let full = keys.includes('vid_' + id);
-        if (!full && parts) {
-            try {
-                const hit = await (await caches.open('kaeri-video-chunks-v1')).match(vidUrls.find(u => u.endsWith('/__kmeta__/' + enc)));
-                if (hit) full = parts >= Math.ceil((await hit.json()).total / _VID_CHUNK);
-            } catch (e) {}
-        }
-        if (full || parts) items.push({ video: true, id: id, title: v.title, full: full });
+        let full = keys.includes('vid_' + id), size = 0;
+        const vi = parts ? await _vidSavedInfo(id) : null;
+        if (!full && vi) full = vi.have >= vi.count;
+        if (vi) size = full ? vi.total : vi.have * _VID_CHUNK;
+        if (full || parts) items.push({ video: true, id: id, title: v.title, type: 'video', full: full, size: size });
     }
     const expired = hasFullAccess && items.length > 0 && !(await _localExpiryValid());
     if (currentQuizType !== 'offline' || currentTermKey !== termKey) return;   // the student moved on
 
+    const untilMs = _leaseExpiryMs();
+    const until = untilMs ? new Date(untilMs).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    items.forEach(it => { it.expired = expired; it.until = until; });
+
+    const thumb = (it, i) => {
+        const t = docTypeLabel(it.type);
+        return `<div class="of-thumb${it.video ? ' of-video' : ''}" role="button" tabindex="0" data-view="${i}" data-thumb="${i}" aria-label="Open ${_vidEsc(it.title)}">
+                <span class="of-ph"><span class="of-ico">${expired ? '⏳' : t.icon}</span><span>${it.video ? 'VIDEO' : t.label}</span></span>
+            </div>`;
+    };
     const card = (it, i) => `
-        <div style="background:#2b3a55; color:#fff; border-radius:10px; padding:15px;">
-            <div style="font-weight:bold; margin-bottom:4px;">${it.video ? '📺' : '📄'} ${_vidEsc(it.title)}</div>
-            <div style="font-size:0.8em; color:#c3cad6; margin-bottom:10px;">${expired ? '⏳ Offline access expired' : it.full ? 'Saved on this device' : 'Partly saved'}</div>
-            <button type="button" class="restart-button" data-view="${i}">👁️ View</button>
-            <button type="button" class="restart-button" data-del="${i}">🗑️ Delete</button>
+        <div class="of-card">
+            <div class="of-top">
+                ${thumb(it, i)}
+                <div class="of-info">
+                    <div class="of-title">${_vidEsc(it.title)}</div>
+                    <div data-info="${i}">${_ofMetaHtml(it)}</div>
+                </div>
+            </div>
+            <div class="of-actions">
+                <button type="button" class="of-btn of-view" data-view="${i}">👁️ View</button>
+                <button type="button" class="of-btn of-del" data-del="${i}">🗑️ Delete</button>
+            </div>
         </div>`;
     const section = (heading, video) => {
         const cards = items.map((it, i) => it.video === video ? card(it, i) : '').join('');
-        return cards ? `<h3 style="margin:16px 0 8px;">${heading}</h3><div style="display:grid; gap:12px;">${cards}</div>` : '';
+        return cards ? `<h3 style="margin:16px 0 8px;">${heading}</h3><div class="of-grid">${cards}</div>` : '';
     };
     container.innerHTML = `<h2 style="text-align:center;">💾 Offline Files</h2>
-        <p style="text-align:center;">${_vidEsc(currentCourse)} · Term ${_vidEsc(String(currentTerm).replace(/^T/i, ''))}</p>
-        ${expired ? '<div style="text-align:center; margin-bottom:8px;"><p>⏳ Your offline access has expired.</p><button type="button" class="restart-button" onclick="showLeaseExpired()">Reverify</button></div>' : ''}
-        ${items.length ? section('Documents', false) + section('Videos', true) : '<p style="text-align:center; padding:20px;">No offline files for this course and term.</p>'}
-        <div style="text-align:center; margin-top:20px;">
-            <button type="button" class="restart-button" onclick="exitQuiz()">⬅ Back to Menu</button>
-            <button type="button" class="restart-button" onclick="deleteOfflineFiles()">🗑️ Delete all (every course)</button>
-        </div>`;
+        <p style="text-align:center; margin-bottom:4px;">${_vidEsc(currentCourse)} · Term ${_vidEsc(String(currentTerm).replace(/^T/i, ''))}</p>
+        ${items.length ? `<div class="of-summary" id="of-summary">${_vidEsc(_ofSummaryText(items))}</div>` : ''}
+        ${expired ? '<div style="text-align:center; margin-bottom:8px;"><p>⏳ Your offline access has expired.</p><button type="button" class="of-primary" onclick="showLeaseExpired()">Reverify</button></div>' : ''}
+        ${items.length ? section('Documents', false) + section('Videos', true) : '<div class="of-empty"><p>No offline files for this course and term.</p><p>Open a document or video and tap <b>⬇ Save offline</b> to keep it here.</p></div>'}
+        <button type="button" class="of-back" onclick="exitQuiz()">⬅ Back to Menu</button>
+        <div class="of-danger"><button type="button" class="of-clear" onclick="deleteOfflineFiles()">🗑️ Delete all offline files on this device</button></div>`;
     // View goes through the normal openers, so the usual access checks apply
+    const openItem = (el) => { const it = items[Number(el.dataset.view)]; if (it.video) attemptOpenVideo(it.id, it.title); else attemptOpenDoc(it.id, it.title, it.type); };
     container.querySelectorAll('[data-view]').forEach(b => {
-        b.onclick = () => { const it = items[Number(b.dataset.view)]; if (it.video) attemptOpenVideo(it.id, it.title); else attemptOpenDoc(it.id, it.title, it.type); };
+        b.onclick = () => openItem(b);
+        if (b.getAttribute('role') === 'button') b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openItem(b); } };
     });
     container.querySelectorAll('[data-del]').forEach(b => {
         b.onclick = () => deleteOfflineItem(items[Number(b.dataset.del)]);
     });
+    if (items.length) _ofHydrate(items, container, termKey, !expired);
 }
 
 // In-app confirmation for deletes. Resolves true only when the student taps Delete.
@@ -2371,6 +2510,7 @@ async function deleteOfflineItem(it) {
         ok = await new Promise((resolve) => {
             const tx = db.transaction(STORE_NAME, 'readwrite');
             tx.objectStore(STORE_NAME).delete((it.video ? 'vid_' : '') + it.id);
+            tx.objectStore(STORE_NAME).delete('thumb_' + (it.video ? 'v_' : '') + it.id);
             tx.oncomplete = () => resolve(true);
             tx.onerror = () => resolve(false);
             tx.onabort = () => resolve(false);
@@ -9784,6 +9924,11 @@ function startFlashcards(topic, mode, resume) {
 }
 
 // --- DISPLAY ENGINE (HYBRID UI + SMART LAYOUT) ---
+// A table or a Punnett square needs a card that starts at the top and scrolls inside the card. The card keeps its normal size.
+function _fcIsRich(html) {
+    return html.indexOf('kaeri-table-wrap') !== -1 || html.indexOf('kp-wrap') !== -1;
+}
+
 function displayFlashcard() {
     const container = document.getElementById("quiz-form");
     
@@ -9799,6 +9944,9 @@ function displayFlashcard() {
     
     // === SMART LAYOUT ANALYZER (STEM & SCROLL FIX) ===
     function getLayoutClass(text) {
+        // 0. Tables and Punnett squares: never centred (a centred tall block loses its top edge), always scrollable
+        if (_fcIsRich(parseKaeriMarkdown(text))) return "layout-detailed layout-rich";
+
         // 1. Detect Block Math ($$ ... $$) - Needs space & horizontal scroll
         const hasBlockMath = /\$\$|\\\[/.test(text);
         

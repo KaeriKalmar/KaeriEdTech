@@ -8,7 +8,7 @@
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="#0d1b2a">
   <meta name="application-name" content="Kaeri EdTech">
-  <meta name="kaeri-app-version" content="2026.12.23-pwa33">
+  <meta name="kaeri-app-version" content="2026.12.24-pwa36">
   <link rel="manifest" href="manifest.json">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -610,6 +610,50 @@
     .kp-note { margin: 4px 0 0; font-size: 0.8em; color: #a0a8b4; }
     .kp-error { margin: 8px 0; padding: 8px 10px; border: 1px dashed #ffc107; border-radius: 6px; color: #ffc107; font-size: 0.85em; }
     .kp-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+    /* Offline Files */
+    .of-summary { text-align: center; color: #a0a8b4; font-size: 0.9em; margin: 0 0 6px; }
+    .of-grid { display: grid; gap: 12px; }
+    .of-card { background: #2b3a55; border-radius: 12px; padding: 12px; }
+    .of-top { display: flex; gap: 12px; align-items: flex-start; }
+    .of-thumb { position: relative; flex: none; width: 64px; height: 84px; border-radius: 8px; overflow: hidden; background: #16263d; border: 1px solid #3e506e; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+    .of-thumb:focus-visible { outline: 2px solid #72efdd; outline-offset: 2px; }
+    .of-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+    .of-ph { display: flex; flex-direction: column; align-items: center; gap: 4px; color: #a0a8b4; font-size: 0.62em; font-weight: 700; letter-spacing: 0.06em; }
+    .of-ico { font-size: 2.6em; line-height: 1; }
+    .of-thumb.of-video::after { content: '▶'; position: absolute; right: 4px; bottom: 4px; background: rgba(0,0,0,0.7); color: #fff; font-size: 0.7em; padding: 2px 6px; border-radius: 4px; }
+    .of-info { flex: 1; min-width: 0; }
+    .of-title { font-weight: 700; color: #fff; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    .of-meta { font-size: 0.82em; color: #c3cad6; margin-top: 6px; }
+    .of-sub { font-size: 0.8em; color: #a0a8b4; margin-top: 2px; }
+    .of-actions { display: flex; gap: 10px; margin-top: 12px; }
+    #quiz-form .of-card button.of-btn { flex: 1; min-height: 44px; border: 1px solid transparent; border-radius: 10px; font: inherit; font-weight: 700; cursor: pointer; box-shadow: none; transform: none; }
+    #quiz-form .of-card button.of-view { background: #28a745; color: #fff; }
+    #quiz-form .of-card button.of-view:hover { background: #218838; }
+    #quiz-form .of-card button.of-del { background: transparent; color: #ff8a80; border-color: #c0504d; }
+    #quiz-form .of-card button.of-del:hover { background: rgba(192,80,77,0.18); }
+    #quiz-form button.of-primary { background: #28a745; color: #fff; border: 0; border-radius: 10px; padding: 12px 22px; font: inherit; font-weight: 700; cursor: pointer; }
+    #quiz-form button.of-primary:hover { background: #218838; }
+    #quiz-form button.of-back { display: block; width: 100%; max-width: 360px; margin: 24px auto 0; min-height: 46px; background: #2b3a55; color: #fff; border: 1px solid #3e506e; border-radius: 10px; font: inherit; font-weight: 600; cursor: pointer; }
+    #quiz-form button.of-back:hover { background: #34466a; }
+    .of-danger { margin-top: 26px; padding-top: 14px; border-top: 1px solid #3e506e; text-align: center; }
+    #quiz-form button.of-clear { background: transparent; color: #ff8a80; border: 0; text-decoration: underline; min-height: 44px; padding: 8px 12px; font: inherit; cursor: pointer; }
+    #quiz-form button.of-clear:hover { color: #ffb4ab; background: transparent; }
+    .of-empty { text-align: center; color: #c3cad6; padding: 18px 8px; }
+
+    /* Flashcards: tables and Punnett squares */
+    .card-face > * { flex-shrink: 0; }                                   /* a table's scroll box must keep its height; the card scrolls instead */
+    .card-face.layout-rich { justify-content: flex-start; align-items: stretch; text-align: left; padding-top: 18px; }
+    .card-face .kaeri-table-wrap { width: 100%; box-sizing: border-box; margin: 8px 0; }
+    .card-face .kaeri-table { font-size: 0.82em; }
+    .card-face .kaeri-table th, .card-face .kaeri-table td { padding: 6px 8px; }
+    .card-face .kp-wrap { width: 100%; margin: 6px 0; }
+    .card-face .kp-cross { font-size: 0.9em; }
+    .card-face .kaeri-punnett-grid th, .card-face .kaeri-punnett-grid td { min-width: 34px; padding: 6px 5px; }
+    .card-face .kp-legend { font-size: 0.72em; gap: 4px 10px; }
+    .card-face .kp-ratio { font-size: 0.85em; }
+    .card-face .kp-note { font-size: 0.7em; }
+
     #result { 
     margin-top: 20px; 
     padding: 25px; 
