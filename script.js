@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.25-pwa47';
+const KAERI_APP_VERSION = '2026.12.25-pwa48';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -2589,6 +2589,9 @@ async function renderPdfFromBase64(base64Data, title) {
                     : (typeof base64Data === 'string') ? _b64ToBytes(base64Data)
                     : (base64Data instanceof Uint8Array ? base64Data : new Uint8Array(base64Data));
 
+        if (streaming) await _kvFastWorker();
+        if (myRenderId !== _docRenderId) return;
+
         // Load with PDF.js
         const pdf = await pdfjsLib.getDocument(streaming ? base64Data.__kvOpts : { data: bytes }).promise;
         if (myRenderId !== _docRenderId) return;   // viewer was closed meanwhile
@@ -2688,7 +2691,7 @@ function _docProgressRender() {
     if (pct) pct.textContent = Math.floor(p.shown) + '%';
     if (det) {
         det.textContent = p.stage === 'server' ? 'Preparing file...'
-                        : p.stage === 'transfer' ? (p.got ? _fmtBytes(p.got) + ' received' : 'Starting download...')
+                        : p.stage === 'transfer' ? (p.got ? _fmtBytes(p.got) + ' received' + (_kvFast ? ' · fast open' : '') : 'Starting download...')
                         : p.stage === 'done' ? 'Done' : '';
     }
 }
@@ -4253,6 +4256,33 @@ async function _uvDownloadBlob(src) {
     await Promise.all(Array.from({ length: Math.min(UV_PAR, src.count) }, worker));
     if (failed) throw failed;
     return new Blob(parts, { type: src.info.mime || 'application/octet-stream' });
+}
+
+// === FAST OPEN =============================================================
+// PDF.js normally reads the record of EVERY page before showing page 1 when a book keeps all its pages
+// in one flat list, which downloads almost the whole file. Two small edits to its worker stop that:
+// skip the last-page check, and do not fetch all page records in advance. If the worker cannot be
+// fetched or edited, the normal worker is used and nothing breaks.
+let _kvFast = false, _kvWorkerJob = null;
+function _kvPatchWorker(code) {
+    const a = 'async checkLastPage(', b = '===this.toplevelPagesDict&&';
+    if (code.indexOf(a) === -1 && code.indexOf(b) === -1) return null;
+    return code.replace(a, 'async checkLastPage(){}async _kvLastPage(').replace(b, '===null&&');
+}
+function _kvFastWorker() {
+    if (!_kvWorkerJob) _kvWorkerJob = (async () => {
+        const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 15000);
+        try {
+            const res = await fetch(pdfjsLib.GlobalWorkerOptions.workerSrc, { signal: ctl.signal });
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const patched = _kvPatchWorker(await res.text());
+            if (!patched) return;
+            pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([patched], { type: 'text/javascript' }));
+            _kvFast = true;
+        } catch (e) { _kvWorkerJob = null; console.warn('[VIEWER] fast open unavailable', e); }   // try again next time
+        finally { clearTimeout(timer); }
+    })();
+    return _kvWorkerJob;
 }
 
 // ---------- PDF: streamed ----------
