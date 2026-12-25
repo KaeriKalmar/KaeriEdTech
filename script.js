@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.25-pwa37';
+const KAERI_APP_VERSION = '2026.12.25-pwa45';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -1869,6 +1869,9 @@ function injectDocViewerHTML() {
             #smart-doc-viewer #pdf-canvas-container { flex:1; min-height:0; overflow-y:auto; overflow-x:hidden; padding:20px; display:flex; flex-direction:column; align-items:center; background:#222; gap:15px; -webkit-overflow-scrolling:touch; }
             #smart-doc-viewer #pdf-canvas-container:focus { outline:none; }
             #smart-doc-viewer canvas.doc-page { flex:none; width:100%; max-width:980px; height:auto; background:#fff; box-shadow:0 4px 10px rgba(0,0,0,0.5); }
+            #smart-doc-viewer canvas.doc-page:not([data-done="1"]) { background:linear-gradient(90deg,#f1f5f9 25%,#dbe3ec 37%,#f1f5f9 63%); background-size:400% 100%; animation:kvPage 1.4s ease infinite; }
+            @keyframes kvPage { 0% { background-position:100% 0; } 100% { background-position:0 0; } }
+            @media (prefers-reduced-motion:reduce) { #smart-doc-viewer canvas.doc-page { animation:none !important; } }
             #smart-doc-viewer .dv-foot { text-align:center; color:#888; font-size:0.75em; padding:5px; background:#0d1b2a; border-top:1px solid #3e506e; flex:none; }
 
             /* Landscape phones: IMMERSIVE. The page owns the whole screen; header + controls are
@@ -1949,6 +1952,12 @@ function injectDocViewerHTML() {
             #doc-jump .dj-list { overflow-y:auto; display:grid; grid-template-columns:repeat(auto-fill,minmax(54px,1fr)); gap:6px; padding:2px 0; -webkit-overflow-scrolling:touch; }
             #doc-jump .dj-list button { padding:9px 0; border-radius:8px; border:1px solid #3e506e; background:#1a1a2e; color:#e0e6ed; font-size:.9em; cursor:pointer; }
             #doc-jump .dj-list button.cur { background:#72efdd; color:#0d1b2a; border-color:#72efdd; font-weight:bold; }
+            #doc-jump .dj-list { grid-template-columns:repeat(auto-fill,minmax(72px,1fr)); }
+            #doc-jump .dj-list button { display:flex; flex-direction:column; align-items:center; gap:3px; padding:5px 4px; font-size:.78rem; }
+            #doc-jump .dj-list button > * { pointer-events:none; }
+            #doc-jump .dj-list canvas { width:100%; max-width:64px; height:auto; aspect-ratio:3/4; object-fit:contain; background:#fff; border-radius:3px; }
+            #dr-tools { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:8px; padding:4px 10px 0; color:#e0e6ed; font-size:.85em; }
+            #dr-tools .dr-btn { min-width:40px; padding:4px 10px; }
         </style>
         <div class="dv-box">
 
@@ -1957,7 +1966,7 @@ function injectDocViewerHTML() {
                 <h3 id="viewer-title">Document</h3>
                 <div class="dv-actions">
                     <button id="dv-help" class="dv-btn" onclick="docHelpToggle()" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">⌨</button>
-                    <button id="dv-fs" class="dv-btn" onclick="docToggleFullscreen()" aria-label="Full screen" title="Full screen">⛶</button>
+                    <button id="dv-fs" class="dv-btn" onclick="docToggleFullscreen()" aria-label="Full screen" title="Full screen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
                     <button class="dv-btn dv-close" onclick="closeDocViewer()">✕ Close</button>
                 </div>
             </div>
@@ -2005,6 +2014,11 @@ function injectDocViewerHTML() {
                 </div>
                 <div id="dr-furn-row" style="display:none; text-align:center; padding:6px 10px 0;">
                     <button id="dr-furn" class="dr-chip" onclick="docReaderToggleFurniture()"></button>
+                </div>
+                <div id="dr-tools">
+                    <button class="dr-btn" onclick="docZoom(-1)" aria-label="Zoom out">−</button>
+                    <span id="dr-zoom">100%</span>
+                    <button class="dr-btn" onclick="docZoom(1)" aria-label="Zoom in">+</button>
                 </div>
                 <div class="dr-row">
                     <button id="dr-play" class="dr-btn dr-primary" onclick="docReaderToggle()" aria-label="Read aloud">▶</button>
@@ -2419,7 +2433,7 @@ async function renderOfflineFiles() {
         const id = String(d.fileId), mark = '/__kdoc__/' + encodeURIComponent(id) + '/';
         const info = await _uvSavedInfo(d.fileId);
         const full = keys.includes(id) || !!(info && info.complete);
-        if (full || docUrls.some(u => u.includes(mark))) {
+        if (full || docUrls.some(u => u.includes(mark))) {   // partly saved ones get a "Continue saving" button
             items.push({ video: false, id: id, title: d.title, type: (info && info.meta && info.meta.mime) || d.type || '', full: full, size: (info && info.meta && info.meta.total) || 0 });
         }
     }
@@ -2455,7 +2469,9 @@ async function renderOfflineFiles() {
                 </div>
             </div>
             <div class="of-actions">
-                <button type="button" class="of-btn of-view" data-view="${i}">👁️ View</button>
+                ${!it.video && !it.full && !it.expired
+                    ? `<button type="button" class="of-btn of-view" data-continue="${i}">⬇ Continue saving</button>`
+                    : `<button type="button" class="of-btn of-view" data-view="${i}">👁️ View</button>`}
                 <button type="button" class="of-btn of-del" data-del="${i}">🗑️ Delete</button>
             </div>
         </div>`;
@@ -2475,6 +2491,15 @@ async function renderOfflineFiles() {
     container.querySelectorAll('[data-view]').forEach(b => {
         b.onclick = () => openItem(b);
         if (b.getAttribute('role') === 'button') b.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openItem(b); } };
+    });
+    // Opening the document online with this flag set starts saving the missing parts
+    container.querySelectorAll('[data-continue]').forEach(b => {
+        b.onclick = () => {
+            if (!navigator.onLine) { showAppNotification('📡 Connect to the internet to continue saving.', 'warning'); return; }
+            _uvContinueSave = String(items[Number(b.dataset.continue)].id);
+            const it = items[Number(b.dataset.continue)];
+            attemptOpenDoc(it.id, it.title, it.type);
+        };
     });
     container.querySelectorAll('[data-del]').forEach(b => {
         b.onclick = () => deleteOfflineItem(items[Number(b.dataset.del)]);
@@ -2597,9 +2622,18 @@ async function renderPdfFromBase64(base64Data, title) {
             frag.appendChild(canvas);
         }
         container.appendChild(frag);
+        _docZoom = 1; _docApplyZoom();
         _docQ.list = []; _docLastPage = 1;
         _docBindViewerEvents();
         _docJumpBuild();
+        let saved = 0;                             // resume where this reader stopped
+        try { saved = parseInt(localStorage.getItem('kaeri_doc_page_' + _docOpenFileId), 10) || 0; } catch (e) {}
+        if (_docOpenFileId && saved > 1 && saved <= pdf.numPages) {
+            _docLastPage = saved;
+            _docJump = { page: saved, until: Date.now() + 1500 };
+            _docScrollToPage(saved, false);
+            showAppNotification('Resumed at page ' + saved + '.', 'info', 2200);
+        }
         _docPump();
 
         // Fire-and-forget analytics
@@ -2992,6 +3026,14 @@ function _docBuildPageText(items, view, furn) {
 }
 
 /** Learn this document's furniture from a sample of pages (or load it from the offline cache). */
+/** Resolves once a page is on screen and nothing else is waiting to be drawn (15 s at most). */
+async function _docFirstPaint(pdf) {
+    for (let i = 0; i < 100 && pdf === _docPdf; i++) {
+        if (!_docQ.running && _docCanvases().some(cv => cv.dataset.done === '1')) return;
+        await new Promise(r => setTimeout(r, 150));
+    }
+}
+
 async function _docLearnFurniture(pdf, total, fileId) {
     const F = { keys: new Set(), list: [] };
     try {
@@ -3003,16 +3045,19 @@ async function _docLearnFurniture(pdf, total, fileId) {
                 return F;
             }
         }
+        await _docFirstPaint(pdf);              // let the visible page have the network and CPU first
+        if (pdf !== _docPdf) return F;
         const idx = [];
         if (total <= 8) { for (let n = 1; n <= total; n++) idx.push(n); }
         else { for (let i = 0; i < 8; i++) idx.push(1 + Math.round(i * (total - 1) / 7)); }   // 8 pages spread across the document
 
         const counts = new Map(), example = new Map();
-        const groups = await Promise.all(idx.map(async n => {
+        const groups = [];
+        for (const n of idx) {                  // one at a time, so page drawing is never crowded out
             const page = await pdf.getPage(n);
             const tc = await page.getTextContent();
-            return _docGroupLines(tc.items, page.view);
-        }));
+            groups.push(_docGroupLines(tc.items, page.view));
+        }
         for (let i = 0; i < groups.length; i++) {
             const g = groups[i];
             const seenOnPage = new Set();
@@ -3328,34 +3373,137 @@ function _docScaleFor(w, h) {
         avail = c.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
     }
     const landscapeFull = window.matchMedia && window.matchMedia('(orientation:landscape) and (max-height:520px)').matches;
-    const disp = landscapeFull ? avail : Math.min(avail, 980);
+    const disp = (landscapeFull ? avail : Math.min(avail, 980)) * _docZoom;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     let s = Math.max(1.5, (disp * dpr) / w);
     if (w * h * s * s > _DOC_MAX_PIXELS) s = Math.sqrt(_DOC_MAX_PIXELS / (w * h));
     return Math.max(s, 0.8);
 }
 
+// ---------- Zoom ----------
+const _DOC_ZOOMS = [0.75, 1, 1.25, 1.5, 2];
+let _docZoom = 1;
+function _docApplyZoom() {
+    const c = document.getElementById('pdf-canvas-container');
+    if (!c) return;
+    const z = _docZoom;
+    c.style.overflowX = z > 1 ? 'auto' : '';
+    _docCanvases().forEach(cv => {
+        cv.style.width = z === 1 ? '' : (z * 100) + '%';
+        cv.style.maxWidth = z === 1 ? '' : 'none';
+        cv.style.alignSelf = z > 1 ? 'flex-start' : '';      // so the left edge stays reachable
+    });
+    const label = document.getElementById('dr-zoom');
+    if (label) label.textContent = Math.round(z * 100) + '%';
+}
+function docZoom(step) {
+    if (!_docPdf) return;
+    const i = Math.max(0, Math.min(_DOC_ZOOMS.length - 1, _DOC_ZOOMS.indexOf(_docZoom) + step));
+    if (_DOC_ZOOMS[i] === _docZoom) return;
+    const page = _docVisiblePage();
+    _docZoom = _DOC_ZOOMS[i];
+    _docApplyZoom();
+    _docCanvases().forEach(cv => { if (cv.dataset.done === '1') cv.dataset.stale = '1'; });
+    _docLastPage = page;
+    _docScrollToPage(page, false);
+    _docPump();
+}
+document.addEventListener('keydown', function (e) {
+    if (!_docViewerOpen() || e.ctrlKey || e.metaKey || e.altKey || (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName))) return;
+    if (e.key === '+' || e.key === '=') docZoom(1); else if (e.key === '-') docZoom(-1);
+});
+
+// ---------- Drawn-page cache: a page drawn once is repainted from a saved picture ----------
+const _DOC_IMG_MEM = 60;          // page pictures kept in RAM (compressed, so small)
+const _docImgMem = new Map();
+let _docTask = null;              // { page, task }: the PDF.js render now running
+
+/** Key sits under /__kdoc__/<id>/ so the existing delete/clear functions remove the pictures too. */
+function _docImgKey(n) {
+    if (!_docOpenFileId || !_docPdf) return null;
+    const src = (_uvSrc && String(_uvSrc.id) === String(_docOpenFileId)) ? _uvSrc : null;
+    const ver = src ? (src.variant || 'raw') + '-' + src.total : 'n' + _docPdf.numPages;   // a changed file gets new keys
+    return _uvKey(_docOpenFileId, 'pg-' + ver, n);
+}
+function _docImgRemember(url, v) {
+    _docImgMem.delete(url); _docImgMem.set(url, v);
+    while (_docImgMem.size > _DOC_IMG_MEM) _docImgMem.delete(_docImgMem.keys().next().value);
+}
+async function _docImgLoad(key, minScale) {
+    if (!key) return null;
+    try {
+        let v = _docImgMem.get(key.url);
+        if (!v && 'caches' in window) {
+            const hit = await (await caches.open(UV_CACHE)).match(key);
+            if (hit) v = { blob: await hit.blob(), scale: parseFloat(hit.headers.get('X-Scale')) || 0 };
+        }
+        if (!v || v.scale < minScale) return null;
+        _docImgRemember(key.url, v);
+        return { bmp: await createImageBitmap(v.blob), scale: v.scale };
+    } catch (e) { return null; }
+}
+/** toBlob copies the pixels at once and compresses in the background, so it does not delay the next page. */
+function _docImgSave(key, cv, scale) {
+    if (!key) return;
+    cv.toBlob(async function (blob) {
+        if (!blob) return;
+        _docImgRemember(key.url, { blob: blob, scale: scale });
+        try {
+            if ('caches' in window) await (await caches.open(UV_CACHE)).put(key, new Response(blob, { headers: { 'Content-Type': blob.type, 'X-Scale': String(scale) } }));
+        } catch (e) {}   // storage full: the RAM copy still works
+    }, 'image/webp', 0.9);
+}
+
 async function _docRenderPage(n) {
     const pdf = _docPdf, id = _docRenderId;
     const cv = _docCanvasFor(n);
     if (!pdf || !cv) return;
-    try {
-        const page = await pdf.getPage(n);
-        if (id !== _docRenderId || pdf !== _docPdf) return;
-        const v1 = page.getViewport({ scale: 1 });
-        const scale = _docScaleFor(v1.width, v1.height);
-        if (cv.dataset.done === '1' && parseFloat(cv.dataset.scale) >= scale * 0.9) { cv.dataset.stale = ''; return; }
-        const vp = page.getViewport({ scale: scale });
-        cv.width = Math.floor(vp.width);
-        cv.height = Math.floor(vp.height);
-        cv.style.aspectRatio = v1.width + ' / ' + v1.height;
-        await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
-        if (id !== _docRenderId || pdf !== _docPdf) return;
+    const gone = () => id !== _docRenderId || pdf !== _docPdf;
+    const finish = scale => {
         cv.dataset.done = '1'; cv.dataset.scale = scale; cv.dataset.stale = '';
         _docEvict();
         // pages above a jump target settling can nudge it: re-align while the jump is fresh
         if (_docJump && Date.now() < _docJump.until && n <= _docJump.page) _docScrollToPage(_docJump.page, false);
-    } catch (e) { /* viewer closed or page failed: leave the placeholder */ }
+    };
+    try {
+        // Page size is remembered on the canvas, so a repaint needs no PDF.js work at all
+        let page = null, w = +cv.dataset.w, h = +cv.dataset.h;
+        if (!w) {
+            page = await pdf.getPage(n);
+            if (gone()) return;
+            const v = page.getViewport({ scale: 1 });
+            w = cv.dataset.w = v.width; h = cv.dataset.h = v.height;
+        }
+        const scale = _docScaleFor(w, h);
+        if (cv.dataset.done === '1' && parseFloat(cv.dataset.scale) >= scale * 0.9) { cv.dataset.stale = ''; return; }
+
+        const key = _docImgKey(n);
+        const img = await _docImgLoad(key, scale * 0.9);
+        if (gone()) return;
+        if (img) {
+            cv.width = img.bmp.width; cv.height = img.bmp.height;
+            cv.style.aspectRatio = w + ' / ' + h;
+            cv.getContext('2d').drawImage(img.bmp, 0, 0);
+            img.bmp.close();
+            finish(img.scale);
+            return;
+        }
+
+        if (!page) page = await pdf.getPage(n);
+        if (gone()) return;
+        const vp = page.getViewport({ scale: scale });
+        cv.width = Math.floor(vp.width);
+        cv.height = Math.floor(vp.height);
+        cv.style.aspectRatio = w + ' / ' + h;
+        cv.dataset.done = '';
+        const task = page.render({ canvasContext: cv.getContext('2d'), viewport: vp });
+        _docTask = { page: n, task: task };
+        await task.promise;
+        if (gone()) return;
+        page.cleanup();                          // free decoded images; the canvas keeps the drawing
+        _docImgSave(key, cv, scale);
+        finish(scale);
+    } catch (e) { /* cancelled, viewer closed or page failed: leave the placeholder */ }
 }
 
 function _docEvict() {
@@ -3389,6 +3537,8 @@ function _docPump() {
     if (!cvs.length) return;
     const cr = c.getBoundingClientRect();
     if (cr.height <= 0) return;
+    // Scrolled far past the page being drawn: stop it so the page on screen starts now
+    if (_docTask && Math.abs(_docTask.page - _docLastPage) > 3) { _docTask.task.cancel(); _docTask = null; }
     const margin = cr.height * 1.5;
     let found = 0;
     for (let i = Math.max(0, _docLastPage - 1 - 8); i < cvs.length; i++) {
@@ -3415,15 +3565,67 @@ function _docJumpBuild() {
     const rng = document.getElementById('dj-range');
     const of = document.getElementById('dj-of');
     if (!list || !total) return;
-    if (list.dataset.total !== String(total)) {
+    if (list.dataset.doc !== String(_docRenderId)) {
         let h = '';
-        for (let i = 1; i <= total; i++) h += '<button type="button" data-n="' + i + '">' + i + '</button>';
+        for (let i = 1; i <= total; i++) h += '<button type="button" data-n="' + i + '">' + '<canvas width="1" height="1"></canvas><span>' + i + '</span></button>';
         list.innerHTML = h;
-        list.dataset.total = String(total);
+        list.dataset.doc = String(_docRenderId);
+        _docThumbs(list);
     }
     if (inp) { inp.max = total; inp.placeholder = '1-' + total; }
     if (rng) { rng.max = total; }
     if (of) of.textContent = '/ ' + total;
+}
+
+let _docThumbIo = null;
+/** Draw previews only for the buttons on screen, one at a time; old ones are freed so long books stay light. */
+const _DOC_THUMB_KEEP = 60;
+function _docThumbs(list) {
+    if (_docThumbIo) _docThumbIo.disconnect();
+    if (!('IntersectionObserver' in window)) return;
+    const id = _docRenderId, wanted = new Set(), drawn = [];
+    let busy = false;
+    async function draw(b) {
+        const cv = b.querySelector('canvas'), n = +b.dataset.n;
+        const img = await _docImgLoad(_docImgKey(n), 0);
+        if (img) {
+            cv.width = 240; cv.height = Math.round(240 * img.bmp.height / img.bmp.width);
+            cv.getContext('2d').drawImage(img.bmp, 0, 0, cv.width, cv.height);
+            img.bmp.close();
+        } else {
+            const page = await _docPdf.getPage(n);
+            const vp = page.getViewport({ scale: 240 / page.getViewport({ scale: 1 }).width });
+            cv.width = 240; cv.height = Math.round(vp.height);
+            await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+        }
+        b.dataset.drawn = '1';
+        drawn.push(b);
+        while (drawn.length > _DOC_THUMB_KEEP) {
+            const i = drawn.findIndex(x => !wanted.has(x));
+            if (i < 0) break;
+            const old = drawn.splice(i, 1)[0], c = old.querySelector('canvas');
+            c.width = 1; c.height = 1; old.dataset.drawn = '';
+        }
+    }
+    async function run() {
+        if (busy) return;
+        busy = true;
+        for (;;) {
+            if (id !== _docRenderId || !_docPdf) break;
+            const next = Array.from(wanted).find(b => !b.dataset.drawn && !b.dataset.failed && b.offsetParent);
+            if (!next) break;
+            try { await draw(next); } catch (e) { next.dataset.failed = '1'; }
+        }
+        busy = false;
+    }
+    _docThumbIo = new IntersectionObserver(function (entries) {
+        entries.forEach(e => {
+            if (e.isIntersecting) { e.target.dataset.failed = ''; wanted.add(e.target); }   // retried when seen again
+            else wanted.delete(e.target);                                                    // scrolled past: don't download it
+        });
+        run();
+    }, { root: list, rootMargin: '60px' });
+    list.querySelectorAll('button').forEach(b => _docThumbIo.observe(b));
 }
 
 function _docJumpMark() {
@@ -3533,7 +3735,10 @@ function _docBindViewerEvents() {
         if (raf) return;
         raf = requestAnimationFrame(function () {
             raf = 0;
-            if (!_docRzAnchor && _docPdf) _docLastPage = _docVisiblePage();
+            if (!_docRzAnchor && _docPdf) {
+                _docLastPage = _docVisiblePage();
+                if (_docOpenFileId) try { localStorage.setItem('kaeri_doc_page_' + _docOpenFileId, _docLastPage); } catch (e) {}
+            }
             _docPump();
             if (document.getElementById('doc-jump') && document.getElementById('doc-jump').style.display === 'flex') _docJumpMark();
         });
@@ -3749,7 +3954,7 @@ function _docExitFullscreen() {
         const b = document.getElementById('dv-fs');
         const v = document.getElementById('smart-doc-viewer');
         const fs = _docViewerIsFs();
-        if (b) b.textContent = fs ? '🗗' : '⛶';
+        if (b) b.innerHTML = fs ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>' : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>';
         if (v) v.classList.toggle('dv-fs', fs);
         if (fs && !_docIsLandscapeFull()) { _docUiShow(true); }   // desktop/tablet: show the controls for a moment, then the page takes over (phones in landscape keep their own tap behaviour)
         else if (!_docIsLandscapeFull()) { _docUiShow(false); }   // back to the normal framed viewer
@@ -4213,6 +4418,7 @@ function _uvLastResort(fileId, title, mime, reason) {
 }
 
 // ---------- offline save chip ----------
+let _uvContinueSave = '';   // document the student asked to finish saving
 function _uvOfferSave(src) {
     if (!('caches' in window) || src.offlineOnly) return;
     const host = document.querySelector('#smart-doc-viewer .dv-box');
@@ -4221,7 +4427,9 @@ function _uvOfferSave(src) {
     const chip = document.createElement('button');
     chip.id = 'kv-uv-chip';
     chip.style.cssText = 'position:absolute;right:10px;bottom:34px;z-index:6;background:rgba(13,27,42,.92);color:#fff;border:1px solid #72efdd;border-radius:16px;padding:5px 12px;font-size:12px;font-weight:bold;';
-    host.appendChild(chip);
+    const tools = document.getElementById('dr-tools'), bar = document.getElementById('doc-reader-bar');
+    if (tools && bar && bar.style.display !== 'none') { chip.style.position = 'static'; tools.appendChild(chip); }
+    else host.appendChild(chip);
     const start = async function () {
         chip.disabled = true;
         try {
@@ -4239,9 +4447,11 @@ function _uvOfferSave(src) {
     chip.onclick = start;
     (async function () {
         const saved = await _uvSavedInfo(src.id);
+        const asked = _uvContinueSave === String(src.id);
         if (saved && saved.complete) { chip.textContent = '✅ Saved offline'; chip.disabled = true; }
-        else if (src.total <= _uvAutoMax(src)) start();
+        else if (asked || src.total <= _uvAutoMax(src)) start();   // only the missing parts download
         else chip.textContent = '⬇ Save offline (' + _fmtBytes(src.total) + ')';
+        if (asked) _uvContinueSave = '';
     })();
 }
 
