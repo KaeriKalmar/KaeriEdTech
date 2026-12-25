@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.24-pwa36';
+const KAERI_APP_VERSION = '2026.12.25-pwa37';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -2552,7 +2552,7 @@ async function renderPdfFromBase64(base64Data, title) {
     if (!container) return;
     const myRenderId = ++_docRenderId;
     const _lt = document.getElementById('doc-loader-text');
-    if (_lt) _lt.textContent = 'Preparing document...';
+    if (_lt) _lt.textContent = (base64Data && base64Data.__kvOpts) ? 'Opening...' : 'Preparing document...';
     container.innerHTML = ''; // Clear previous document
 
     try {
@@ -2569,6 +2569,13 @@ async function renderPdfFromBase64(base64Data, title) {
         if (myRenderId !== _docRenderId) return;   // viewer was closed meanwhile
         _docPdf = pdf;
         _docReaderInit(pdf.numPages);              // voice reader becomes available
+
+        // Streamed: let the bar reach 100% before the pages appear
+        if (streaming) {
+            _docProgressFinish();
+            await new Promise(r => setTimeout(r, 250));
+            if (myRenderId !== _docRenderId) return;
+        }
 
         // Hide loader, show page count
         if (loader) loader.style.display = 'none';
@@ -2661,7 +2668,9 @@ function _docProgressTick() {
     } else if (p.stage === 'transfer') {
         const frac = p.total > 0 ? Math.min(p.got / p.total, 1)     // real: bytes received / expected
                                  : 1 - Math.exp(-p.got / 1500000);  // size unknown: smooth curve
-        target = 30 + 65 * frac;
+        // Until the first byte lands the server is still reading the part: creep on so it never looks frozen.
+        if (!p.waitFrom) p.waitFrom = Date.now();
+        target = p.got ? 45 + 50 * frac : 30 + 15 * (1 - Math.exp(-(Date.now() - p.waitFrom) / 6000));
     }
     p.shown = Math.max(p.shown, Math.min(target, 96));
     _docProgressRender();
@@ -2669,7 +2678,7 @@ function _docProgressTick() {
 
 function _docProgressStart() {
     clearInterval(_docProgTimer);
-    Object.assign(_docProg, { shown: 0, stage: 'server', start: Date.now(), got: 0, total: 0 });
+    Object.assign(_docProg, { shown: 0, stage: 'server', start: Date.now(), got: 0, total: 0, waitFrom: 0 });
     const wrap = document.getElementById('doc-progress-wrap');
     if (wrap) wrap.style.display = 'block';
     _docProgressRender();
@@ -2719,8 +2728,22 @@ function _docWaitOnline(signal, maxMs) {
     });
 }
 
+/** res.json() that reports bytes as they arrive, so the progress bar can move. */
+async function _docReadJson(res, onBytes) {
+    if (!res.body || !res.body.getReader) return res.json();
+    const reader = res.body.getReader(), decoder = new TextDecoder();
+    let text = '';
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        onBytes(value.length);
+        text += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+}
+
 /** One slice, with retries. Stops early on a real denial (revoked, expired, wrong scope). */
-async function _docFetchChunk(fileId, session, start, signal, length, variant) {
+async function _docFetchChunk(fileId, session, start, signal, length, variant, onBytes) {
     let last = null;
     for (let a = 0; a < DOC_TRIES; a++) {
         await _docWaitOnline(signal, 30000);
@@ -2731,7 +2754,7 @@ async function _docFetchChunk(fileId, session, start, signal, length, variant) {
                 body: JSON.stringify({ action: 'get_document_chunk', file_id: fileId, start: start, length: length || DOC_CHUNK_BYTES, variant: variant || '', session: session }),
                 signal: signal
             });
-            const j = await res.json();
+            const j = onBytes ? await _docReadJson(res, onBytes) : await res.json();
             if (j && j.success && j.data && typeof j.data.base64 === 'string' && j.data.start === start) return j.data;
             last = j;
             if (_isDefinitiveDenial(j) && !/temporar/i.test(String(j && j.message))) break;
@@ -3784,11 +3807,32 @@ function closeDocViewer() {
 // Image / video / audio / text : native renderers.
 // Everything that is read is kept in Cache Storage, so it also opens offline.
 // ============================================================================
-const UV_CHUNK = 2 * 1024 * 1024;                 // multiple of 256 KB
+const UV_CHUNK = 512 * 1024;                      // part size for new downloads (multiple of 256 KB)
+const UV_CHUNK_OLD = 2 * 1024 * 1024;             // copies saved before pwa37 use 2 MB parts
 const UV_CACHE = 'kaeri-doc-chunks-v1';
-const UV_MEM_MAX = 10;                            // parts kept in RAM (about 20 MB)
+const UV_MEM_MAX = 40;                            // parts kept in RAM (about 20 MB)
 const UV_PAR = 4;                                 // parts in flight at once
-const UV_AUTOSAVE_MAX = 25 * 1024 * 1024;         // up to this size, save for offline automatically
+const UV_AUTOSAVE_MAX = 25 * 1024 * 1024;         // default for automatic offline save (AppConfig: OfflineAutoSaveMaxMB)
+
+function _uvAutoMax(src) {
+    const n = src.info.autoSaveMax;
+    return typeof n === 'number' ? n : UV_AUTOSAVE_MAX;
+}
+
+/** Part size to use online: an unfinished copy saved with 2 MB parts keeps them, everything else uses the new size. */
+async function _uvPartSize(fileId, info) {
+    try {
+        const cache = await caches.open(UV_CACHE);
+        const mr = await cache.match(_uvKey(fileId, 'meta'));
+        if (mr) {
+            const m = await mr.json(), variant = info.variant || '';
+            if (m.total === info.total && (m.variant || '') === variant && (m.chunk || UV_CHUNK_OLD) === UV_CHUNK_OLD
+                && await cache.match(_uvKey(fileId, _uvPartName(variant, UV_CHUNK_OLD), 0))) return UV_CHUNK_OLD;
+        }
+    } catch (e) {}
+    return UV_CHUNK;
+}
+function _uvPartName(variant, size) { return 'c-' + (variant || 'raw') + (size === UV_CHUNK_OLD ? '' : '-' + size); }
 let _uvSrc = null;
 let _uvObjUrls = [];
 let _uvOpenSeq = 0;
@@ -3809,8 +3853,10 @@ class UvSource {
     constructor(fileId, session, info, offlineOnly) {
         this.id = fileId; this.session = session; this.info = info;
         this.total = info.total; this.variant = info.variant || '';
-        this.count = Math.ceil(info.total / UV_CHUNK);
-        this.part = 'c-' + (this.variant || 'raw');
+        this.size = info.chunk || (offlineOnly ? UV_CHUNK_OLD : UV_CHUNK);   // saved meta without "chunk" = old copy
+        this.count = Math.ceil(info.total / this.size);
+        this.part = _uvPartName(this.variant, this.size);
+        this.onBytes = null;
         this.mem = new Map(); this.inflight = new Map();
         this.active = 0; this.waiters = [];
         this.ctl = new AbortController(); this.closed = false;
@@ -3828,7 +3874,7 @@ class UvSource {
         this.mem.delete(idx); this.mem.set(idx, bytes);
         while (this.mem.size > UV_MEM_MAX) this.mem.delete(this.mem.keys().next().value);
     }
-    _expected(idx) { return Math.min(UV_CHUNK, this.total - idx * UV_CHUNK); }
+    _expected(idx) { return Math.min(this.size, this.total - idx * this.size); }
 
     async _fromCache(idx) {
         try {
@@ -3851,12 +3897,12 @@ class UvSource {
     async saveMeta() {
         try {
             if (!('caches' in window)) return;
-            const meta = { total: this.total, mime: this.info.mime, kind: this.info.kind, variant: this.variant, name: this.info.name, origKind: this.info.origKind || '', origName: this.info.origName || '' };
+            const meta = { chunk: this.size, total: this.total, mime: this.info.mime, kind: this.info.kind, variant: this.variant, name: this.info.name, origKind: this.info.origKind || '', origName: this.info.origName || '' };
             await (await caches.open(UV_CACHE)).put(_uvKey(this.id, 'meta'), new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }));
         } catch (e) {}
     }
 
-    /** One part (2 MB) of the file: RAM, then device cache, then network (retried). */
+    /** One part of the file: RAM, then device cache, then network (retried). */
     async chunk(idx) {
         if (this.closed) throw new DOMException('Aborted', 'AbortError');
         if (idx < 0 || idx >= this.count) throw new Error('Part out of range');
@@ -3868,7 +3914,7 @@ class UvSource {
             if (this.offlineOnly) throw new Error('This part is not saved for offline use');
             await this._slot();
             try {
-                const d = await _docFetchChunk(this.id, this.session, idx * UV_CHUNK, this.signal, UV_CHUNK, this.variant);
+                const d = await _docFetchChunk(this.id, this.session, idx * this.size, this.signal, this.size, this.variant, this.onBytes);
                 if (d.total !== this.total) throw new Error('The file changed on the server. Please open it again.');
                 const bytes = _b64ToBytes(d.base64);
                 if (bytes.length !== this._expected(idx)) throw new Error('Received an incomplete part');
@@ -3884,19 +3930,19 @@ class UvSource {
     async read(begin, end) {
         end = Math.min(end, this.total);
         if (!(end > begin)) return new Uint8Array(0);
-        const first = Math.floor(begin / UV_CHUNK), last = Math.floor((end - 1) / UV_CHUNK);
+        const first = Math.floor(begin / this.size), last = Math.floor((end - 1) / this.size);
         const idxs = []; for (let i = first; i <= last; i++) idxs.push(i);
         const parts = await Promise.all(idxs.map(i => this.chunk(i)));
         const out = new Uint8Array(end - begin);
         parts.forEach((b, k) => {
-            const base = (first + k) * UV_CHUNK;
+            const base = (first + k) * this.size;
             const from = Math.max(begin, base) - base, to = Math.min(end, base + b.length) - base;
             out.set(b.subarray(from, to), Math.max(begin, base) - begin);
         });
         return out;
     }
 
-    /** Save every part on the device (2 parallel). Resolves true when all parts are stored. */
+    /** Save every part on the device (3 parallel). Resolves true when all parts are stored. */
     async fillAll(onProgress) {
         const missing = [];
         for (let i = 0; i < this.count; i++) if (!(await this.has(i))) missing.push(i);
@@ -3909,7 +3955,7 @@ class UvSource {
                 catch (e) { failed = e; }
             }
         };
-        await Promise.all([worker(), worker()]);
+        await Promise.all([worker(), worker(), worker()]);   // one slot stays free for the page being read
         if (failed) throw failed;
         if (this.closed) throw new DOMException('Aborted', 'AbortError');
         return this.cacheOk;
@@ -3924,7 +3970,8 @@ async function _uvSavedInfo(fileId) {
         const mr = await cache.match(_uvKey(fileId, 'meta'));
         if (!mr) return null;
         const meta = await mr.json();
-        const part = 'c-' + (meta.variant || 'raw'), count = Math.ceil(meta.total / UV_CHUNK);
+        const size = meta.chunk || UV_CHUNK_OLD;
+        const part = _uvPartName(meta.variant, size), count = Math.ceil(meta.total / size);
         for (let i = 0; i < count; i++) if (!(await cache.match(_uvKey(fileId, part, i)))) return { meta, complete: false };
         return { meta, complete: true };
     } catch (e) { return null; }
@@ -3993,6 +4040,9 @@ async function _uvDownloadBlob(src) {
 // ---------- PDF: streamed ----------
 async function _uvRenderPdf(src, title) {
     if (typeof pdfjsLib === 'undefined' || !pdfjsLib.PDFDataRangeTransport) return false;
+    // Real progress: opening usually needs the first and last part (Base64 is 4/3 of the size).
+    Object.assign(_docProg, { stage: 'transfer', got: 0, total: Math.ceil(Math.min(src.total, 2 * src.size) * 4 / 3), waitFrom: 0 });
+    src.onBytes = n => { _docProg.got += n; };
     const first = await src.chunk(0);
     const rt = new pdfjsLib.PDFDataRangeTransport(src.total, first.slice(0, Math.min(first.length, src.total)));
     rt.requestDataRange = function (begin, end) {
@@ -4008,6 +4058,7 @@ async function _uvRenderPdf(src, title) {
         })();
     };
     const ok = await renderPdfFromBase64({ __kvOpts: { range: rt, length: src.total, disableAutoFetch: true, disableStream: true, rangeChunkSize: 524288 } }, title);
+    src.onBytes = null;
     return ok !== false;
 }
 
@@ -4189,7 +4240,7 @@ function _uvOfferSave(src) {
     (async function () {
         const saved = await _uvSavedInfo(src.id);
         if (saved && saved.complete) { chip.textContent = '✅ Saved offline'; chip.disabled = true; }
-        else if (src.total <= UV_AUTOSAVE_MAX) start();
+        else if (src.total <= _uvAutoMax(src)) start();
         else chip.textContent = '⬇ Save offline (' + _fmtBytes(src.total) + ')';
     })();
 }
@@ -4203,9 +4254,9 @@ async function _uvShow(src, title, mimeType) {
     const loaderText = document.getElementById('doc-loader-text');
     try {
         if (kind === 'pdf') {
-            if (loaderText) loaderText.textContent = (!src.offlineOnly && src.total <= UV_AUTOSAVE_MAX) ? 'Downloading for offline access...' : 'Opening...';
+            if (loaderText) loaderText.textContent = 'Opening...';
             let ok = false;
-            try { ok = await _uvRenderPdf(src, title); } catch (e) { if (e && (e.name === 'AbortError' || _uvIsDenial(e.reply))) throw e; ok = false; }
+            try { ok = await _uvRenderPdf(src, title); } catch (e) { src.onBytes = null; if (e && (e.name === 'AbortError' || _uvIsDenial(e.reply))) throw e; ok = false; }
             if (!ok && !src.closed) {                    // streaming unavailable: classic full download, still in parts
                 if (loaderText) loaderText.textContent = 'Downloading securely...';
                 const bytes = await _downloadDocChunked(fileId, src.session, src.signal, src.variant);
@@ -4331,6 +4382,8 @@ async function attemptOpenDoc(fileId, title, mimeType) {
             }
         }
 
+        info.chunk = await _uvPartSize(fileId, info);
+        if (ab.signal.aborted || stale()) return;
         const src = new UvSource(fileId, sessionPayload, info, false);
         await _uvShow(src, title, mimeType);
     } catch (e) {
@@ -4511,7 +4564,12 @@ function thumbPump_() {
                 job.img.src = uri;
             } else thumbShowIcon_(job.img, job.icon);
         })
-        .catch(function () { thumbShowIcon_(job.img, job.icon); })
+        .catch(function () {
+            // Weak network: try twice more before showing the icon.
+            job.tries = (job.tries || 0) + 1;
+            if (job.tries < 3) setTimeout(function () { _docThumbQueue.push(job); thumbPump_(); }, 3000 * job.tries);
+            else thumbShowIcon_(job.img, job.icon);
+        })
         .then(function () { _docThumbActive--; thumbPump_(); });
     }
 }
@@ -4552,7 +4610,12 @@ function vidThumbPump_() {
                 job.img.src = uri;
             } else thumbShowIcon_(job.img, job.icon);
         })
-        .catch(function () { thumbShowIcon_(job.img, job.icon); })
+        .catch(function () {
+            // Weak network: try twice more before showing the icon.
+            job.tries = (job.tries || 0) + 1;
+            if (job.tries < 3) setTimeout(function () { _vidThumbQueue.push(job); vidThumbPump_(); }, 3000 * job.tries);
+            else thumbShowIcon_(job.img, job.icon);
+        })
         .then(function () { _vidThumbActive--; vidThumbPump_(); });
     }
 }
