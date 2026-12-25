@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.25-pwa45';
+const KAERI_APP_VERSION = '2026.12.25-pwa47';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -3084,6 +3084,7 @@ async function _docPageText(n) {
     if (_docTextCache[n] !== undefined) return _docTextCache[n];
     if (!_docPdf || n < 1 || n > _docReader.total) return '';
     const pdf = _docPdf;
+    if (_docFurn.start) _docFurn.start();
     try { await _docFurn.ready; } catch (e) {}          // furniture is learned before any page is read
     if (pdf !== _docPdf) return '';
     let out = '';
@@ -3166,14 +3167,21 @@ function _docReaderInit(numPages) {
     // Learn the document's repeating headers/footers in the background (finished before the first page is read)
     _docFurn.keys = new Set(); _docFurn.list = [];
     const _pdfNow = _docPdf, _idNow = _docOpenFileId;
-    _docFurn.learning = true;
-    _docFurnSyncUi();
-    _docFurn.ready = _docLearnFurniture(_pdfNow, numPages, _idNow).then(F => {
-        if (_pdfNow !== _docPdf) return;
-        _docFurn.keys = F.keys; _docFurn.list = F.list;
-        _docFurn.learning = false;
+    const learn = () => {
+        _docFurn.start = null;
+        _docFurn.learning = true;
         _docFurnSyncUi();
-    });
+        _docFurn.ready = _docLearnFurniture(_pdfNow, numPages, _idNow).then(F => {
+            if (_pdfNow !== _docPdf) return;
+            _docFurn.keys = F.keys; _docFurn.list = F.list;
+            _docFurn.learning = false;
+            _docFurnSyncUi();
+        });
+    };
+    _docFurn.ready = Promise.resolve(); _docFurn.learning = false;
+    // Streamed: sampling 8 pages across the book would download parts nobody is looking at yet
+    if (_uvSrc && !_uvSrc.offlineOnly) { _docFurn.start = learn; _docFurnSyncUi(); }
+    else learn();
     _docReader.token++;
     const bar = document.getElementById('doc-reader-bar');
     if (bar) { bar.style.display = 'block'; bar.classList.toggle('no-tts', !ttsSupported); }   // page navigation works even where read-aloud can't
@@ -3200,7 +3208,7 @@ function _docResetUi() {
     const bar = document.getElementById('doc-reader-bar');
     if (bar) bar.style.display = 'none';
     docJumpClose();
-    _docFurn.keys = new Set(); _docFurn.list = []; _docFurn.learning = false; _docFurn.ready = Promise.resolve();
+    _docFurn.keys = new Set(); _docFurn.list = []; _docFurn.learning = false; _docFurn.start = null; _docFurn.ready = Promise.resolve();
     _docFurnSyncUi();
     const set = document.getElementById('doc-reader-settings');
     if (set) set.style.display = 'none';
@@ -4066,6 +4074,7 @@ class UvSource {
         this.active = 0; this.waiters = [];
         this.ctl = new AbortController(); this.closed = false;
         this.cacheOk = true; this.offlineOnly = !!offlineOnly;
+        this.urgent = 0;                                  // page reads waiting: the offline save pauses for them
     }
     get signal() { return this.ctl.signal; }
     close() { this.closed = true; try { this.ctl.abort(); } catch (e) {} this.mem.clear(); this.inflight.clear(); }
@@ -4137,7 +4146,10 @@ class UvSource {
         if (!(end > begin)) return new Uint8Array(0);
         const first = Math.floor(begin / this.size), last = Math.floor((end - 1) / this.size);
         const idxs = []; for (let i = first; i <= last; i++) idxs.push(i);
-        const parts = await Promise.all(idxs.map(i => this.chunk(i)));
+        let parts;
+        this.urgent++;
+        try { parts = await Promise.all(idxs.map(i => this.chunk(i))); }
+        finally { this.urgent--; }
         const out = new Uint8Array(end - begin);
         parts.forEach((b, k) => {
             const base = (first + k) * this.size;
@@ -4155,12 +4167,13 @@ class UvSource {
         onProgress(done, this.count);
         const worker = async () => {
             while (!failed && !this.closed) {
+                if (this.urgent > 0) { await new Promise(r => setTimeout(r, 200)); continue; }
                 const n = next++; if (n >= missing.length) return;
                 try { await this.chunk(missing[n]); done++; onProgress(done, this.count); }
                 catch (e) { failed = e; }
             }
         };
-        await Promise.all([worker(), worker(), worker()]);   // one slot stays free for the page being read
+        await Promise.all([worker(), worker()]);             // two slots stay free for the page being read
         if (failed) throw failed;
         if (this.closed) throw new DOMException('Aborted', 'AbortError');
         return this.cacheOk;
@@ -4433,6 +4446,8 @@ function _uvOfferSave(src) {
     const start = async function () {
         chip.disabled = true;
         try {
+            if (_docPdf) { chip.textContent = '⬇ Offline save starting…'; await _docFirstPaint(_docPdf); }
+            if (src.closed) return;
             const ok = await src.fillAll((d, c) => { chip.textContent = '⬇ Downloading for offline access ' + Math.floor((d / c) * 100) + '%'; });
             if (ok === false) throw new Error('quota');
             chip.textContent = '✅ Saved offline';
@@ -12966,10 +12981,8 @@ if (!_IS_SW) (function () {
 
     // ---- connection ----
     function onNet(online) {
-        clearTimeout(netTimer);
-        state.net = online ? 'Back online.' : 'You are offline. Content you have already opened can still work; sign-in, payments and new downloads need internet.';
-        render();
-        netTimer = setTimeout(function () { state.net = ''; render(); }, online ? 2500 : 7000);
+        showAppNotification(online ? 'Back online.' : 'You are offline. Content you have already opened can still work; sign-in, payments and new downloads need internet.',
+            online ? 'success' : 'warning', online ? 2500 : 7000);
         if (online) checkUpdate();
     }
 
