@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.25-pwa48';
+const KAERI_APP_VERSION = '2026.12.25-pwa49';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -2025,7 +2025,6 @@ function injectDocViewerHTML() {
                     <button id="dr-prev" class="dr-btn" onclick="docReaderStep(-1)" aria-label="Previous page">⏮</button>
                     <button id="dr-page" class="dr-page" onclick="docJumpToggle()" aria-label="Choose a page">Page 1 / 1 ▾</button>
                     <button id="dr-next" class="dr-btn" onclick="docReaderStep(1)" aria-label="Next page">⏭</button>
-                    <button id="dr-stop" class="dr-btn" onclick="docReaderStop()" aria-label="Stop reading" disabled>⏹</button>
                     <button id="dr-speed" class="dr-btn" onclick="docReaderCycleSpeed()" aria-label="Reading speed">1×</button>
                     <button id="dr-settings-btn" class="dr-btn" onclick="docReaderToggleSettings()" aria-label="Reader settings">🎛️</button>
                     <span id="dr-status" class="dr-status">🎧 Read aloud</span>
