@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.25-pwa49';
+const KAERI_APP_VERSION = '2026.12.27-compact6';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -4102,6 +4102,7 @@ class UvSource {
         } catch (e) { return null; }
     }
     async _toCache(idx, bytes) {
+        if (this.session && this.session.demo) { this.cacheOk = false; return; }   // free demo: never stored
         try {
             if (!('caches' in window)) { this.cacheOk = false; return; }
             await (await caches.open(UV_CACHE)).put(_uvKey(this.id, this.part, idx), new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream' } }));
@@ -4466,6 +4467,7 @@ function _uvOfferSave(src) {
     const host = document.querySelector('#smart-doc-viewer .dv-box');
     if (!host) return;
     const old = document.getElementById('kv-uv-chip'); if (old) old.remove();
+    if (src.session && src.session.demo) return;   // free demo: no offline save
     const chip = document.createElement('button');
     chip.id = 'kv-uv-chip';
     chip.style.cssText = 'position:absolute;right:10px;bottom:34px;z-index:6;background:rgba(13,27,42,.92);color:#fff;border:1px solid #72efdd;border-radius:16px;padding:5px 12px;font-size:12px;font-weight:bold;';
@@ -4514,8 +4516,8 @@ async function _uvShow(src, title, mimeType) {
             if (!ok && !src.closed) {                    // streaming unavailable: classic full download, still in parts
                 if (loaderText) loaderText.textContent = 'Downloading securely...';
                 const bytes = await _downloadDocChunked(fileId, src.session, src.signal, src.variant);
-                const saved = await saveDocOffline(fileId, bytes.buffer.slice(0));
-                _reportOfflineSave(saved);
+                const saved = !(src.session && src.session.demo) && await saveDocOffline(fileId, bytes.buffer.slice(0));
+                if (!(src.session && src.session.demo)) _reportOfflineSave(saved);
                 if ((await renderPdfFromBase64(bytes, title)) === false) throw new Error('This PDF could not be displayed.');
             }
             _uvOfferSave(src);
@@ -4538,18 +4540,30 @@ async function _uvShow(src, title, mimeType) {
     }
 }
 
+let _demoOpening = false;
+function _buttonLoading(btn) {
+    if (!btn) return () => {};
+    const html = btn.innerHTML, bg = btn.style.background;
+    btn.disabled = true;
+    btn.style.background = '#6c757d';
+    btn.style.cursor = 'wait';
+    btn.innerHTML = '<style>@keyframes kbtnspin{to{transform:rotate(360deg)}}</style><span style="display:inline-block; width:14px; height:14px; margin-right:8px; vertical-align:-2px; border:2px solid #fff; border-top-color:transparent; border-radius:50%; animation:kbtnspin .8s linear infinite;"></span>Please wait…';
+    return () => { btn.disabled = false; btn.style.background = bg; btn.style.cursor = 'pointer'; btn.innerHTML = html; };
+}
+
 async function attemptOpenDoc(fileId, title, mimeType) {
+    let demo = null;
     if (!hasFullAccess) {
-        // Free user: show message and payment modal
-        showAppNotification("⚠️ Documents are only accessible in Full Access mode.", "warning", 2500);
-        setTimeout(() => {
-            openPaymentModal();
-        }, 1000);
-        return;
+        if (_demoOpening) return;   // ignore repeat taps while waiting
+        _demoOpening = true;
+        const restore = _buttonLoading(document.querySelector('[data-open-file="' + fileId + '"]'));
+        try { demo = await _demoGate(fileId); }
+        finally { _demoOpening = false; restore(); }
+        if (!demo) return;
     }
 
     _docOpenFileId = fileId;
-    const sessionPayload = { code: userCode, email: userEmail };
+    const sessionPayload = demo || { code: userCode, email: userEmail };
     const loaderText = () => document.getElementById('doc-loader-text');
 
     // ── 1. INSTANT FEEDBACK: show the viewer + shimmer right now ──
@@ -4591,7 +4605,7 @@ async function attemptOpenDoc(fileId, title, mimeType) {
 
     // ── 3. ONLINE with a full copy on this device: verify access only, then open it. No prepare, no download ──
     const kept = await _uvSavedInfo(fileId);
-    if ((kept && kept.complete) || await getOfflineDoc(fileId)) {
+    if (!demo && ((kept && kept.complete) || await getOfflineDoc(fileId))) {
         if (stale()) return;
         const verdict = await _docVerifyOnline(fileId, sessionPayload);
         if (verdict.aborted || stale()) return;
@@ -4913,6 +4927,8 @@ function _docOrder(a, b) {
     return (num(a) - num(b)) || String(a.title).localeCompare(String(b.title), undefined, { numeric: true, sensitivity: 'base' });
 }
 
+let _docDemoOn = false;   // true when the admin's document access is "Both"
+
 function _showLibrary(documents, category) {
     const container = document.getElementById('quiz-form');
     const counts = new Map();
@@ -4943,50 +4959,55 @@ function _showLibrary(documents, category) {
         if (!hasFullAccess) {
             html += `
                 <div style="background:#2b3a55; border-left:6px solid #ffc107; padding:15px; border-radius:8px; margin-bottom:20px;">
-                    <p style="margin:0; color:#ffc107; font-weight:bold;">🔒 Preview Mode</p>
-                    <p style="margin:5px 0 0 0; font-size:0.9em;">Documents are visible but locked. Unlock Full Access to view them.</p>
+                    <p style="margin:0; color:#ffc107; font-weight:bold;">${_docDemoOn ? '🎁 Limited demo' : '🔒 Preview Mode'}</p>
+                    <p style="margin:5px 0 0 0; font-size:0.9em;">${_docDemoOn ? 'Open documents with your free openings. Online only.' : 'Documents are visible but locked. Unlock Full Access to view them.'}</p>
                 </div>`;
         }
         
         html += `<div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap:15px; padding:20px 0;">`;
 
         shown.forEach(doc => {
-    const shortDesc = doc.description ? (doc.description.length > 80 ? doc.description.substring(0, 80) + '...' : doc.description) : '';
+    const shortDesc = !hasFullAccess ? (doc.description || '') : doc.description ? (doc.description.length > 80 ? doc.description.substring(0, 80) + '...' : doc.description) : '';
     
     // ── Clean label + fallback icon from the file's MIME type ──
     const _dt = docTypeLabel(doc.type);
     const displayType = _dt.label;
     const fallbackIcon = _dt.icon;
     
-    const lockIcon = hasFullAccess ? "👁️ Open" : "🔒 Locked";
-    const lockColor = hasFullAccess ? "#28a745" : "#dc3545";
-    const cardOpacity = hasFullAccess ? "1" : "0.75";
+    const demoCard = !hasFullAccess && _docDemoOn;
+    const gap = px => hasFullAccess ? px : Math.ceil(px / 2);
+    const lockIcon = hasFullAccess ? "👁️ Open" : demoCard ? "Limited Demo" : "Preview Mode";
+    const lockColor = hasFullAccess ? "#28a745" : demoCard ? "#4dabf7" : "#ff6b6b";
+    const badge = hasFullAccess ? '' : `<div style="position:absolute; top:6px; left:8px;"><span style="display:inline-block; padding:3px 10px; border-radius:12px; background:#0d1b2a; font-size:0.75em; font-weight:bold; color:${demoCard ? '#51cf66' : '#ff6b6b'};">${demoCard ? 'Demo Available' : 'Locked'}</span></div>`;
+    const action = hasFullAccess ? '' : `<button type="button" data-open-file="${doc.fileId}" style="width:100%; margin-top:6px; padding:9px; border:0; border-radius:8px; font:inherit; font-weight:bold; color:#fff; cursor:pointer; background:${demoCard ? '#0b7285' : '#c92a3a'};">${demoCard ? '🎁 Open Demo Document' : '🔒 Locked – Unlock Access'}</button>${demoCard ? '<div style="font-size:0.75em; color:#a0a8b4; margin-top:4px;">Limited demo access. Online only.</div>' : ''}`;
     
     html += `
     <div class="doc-card" onclick="attemptOpenDoc('${doc.fileId}', '${doc.title.replace(/'/g, "\\'")}', '${String(doc.type || '').replace(/'/g, "\\'")}')" 
-         style="background:#2b3a55; padding:15px; border-radius:10px; border-left:5px solid ${lockColor}; 
-                cursor:pointer; transition:0.3s; box-shadow: 0 4px 8px rgba(0,0,0,0.2); opacity: ${cardOpacity};">
+         style="background:#2b3a55; padding:${hasFullAccess ? 15 : 10}px; border-radius:10px; border-left:5px solid ${lockColor}; 
+                cursor:pointer; transition:0.3s; box-shadow: 0 4px 8px rgba(0,0,0,0.2);">
 
         <!-- ── THUMBNAIL CONTAINER ── -->
-        <div style="width:100%; height:140px; background:linear-gradient(135deg, #1b263b, #0d1b2a); border-radius:8px; margin-bottom:12px; overflow:hidden; display:flex; align-items:center; justify-content:center; border:1px solid #3e506e; position:relative;">
+        <div style="width:100%; height:${hasFullAccess ? 140 : 100}px; background:linear-gradient(135deg, #1b263b, #0d1b2a); border-radius:8px; margin-bottom:${gap(12)}px; overflow:hidden; display:flex; align-items:center; justify-content:center; border:1px solid #3e506e; position:relative;">
             <img src="https://drive.google.com/thumbnail?id=${doc.fileId}&sz=w400"
                  data-thumb-id="${doc.fileId}"
                  alt="${doc.title}"
                  loading="lazy"
-                 style="width:100%; height:100%; object-fit:cover; transition:0.3s;"
+                 style="width:100%; height:100%; object-fit:cover; object-position:${hasFullAccess ? 'center' : 'top'}; transition:0.3s;"
                  onerror="thumbFallback_(this, '${fallbackIcon}')">
             <div style="position:absolute; bottom:6px; right:8px; background:rgba(0,0,0,0.7); padding:2px 10px; border-radius:12px; font-size:9px; color:#fff; text-transform:uppercase; letter-spacing:0.5px;">
                 ${displayType}
             </div>
+            ${badge}
         </div>
 
-        <div style="font-size:0.7em; text-transform:uppercase; color:${lockColor}; font-weight:bold; letter-spacing:1px; margin-bottom:5px;">${doc.topic || 'General'}</div>
-        <div style="font-size:1.1em; font-weight:bold; color:white; margin-bottom:8px; line-height:1.3;">${doc.title}</div>
-        <div style="font-size:0.85em; color:#a0a8b4; margin-bottom:10px;">${shortDesc}</div>
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px; border-top:1px solid #3e506e; padding-top:10px;">
+        <div style="font-size:0.7em; text-transform:uppercase; color:${lockColor}; font-weight:bold; letter-spacing:1px; margin-bottom:${gap(5)}px;">${doc.topic || 'General'}</div>
+        <div style="font-size:1.1em; font-weight:bold; color:white; margin-bottom:${gap(8)}px; line-height:1.3;">${doc.title}</div>
+        <div style="font-size:0.85em; color:#a0a8b4; margin-bottom:${gap(10)}px;">${shortDesc}</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:${gap(10)}px; border-top:1px solid #3e506e; padding-top:${gap(10)}px;">
             <span style="background:#0d1b2a; padding:2px 8px; border-radius:4px; font-size:0.7em; color:#fff;">${displayType} • ${doc.size || 'Unknown'}</span>
             <span style="color:${lockColor}; font-size:0.9em; font-weight:bold;">${lockIcon}</span>
         </div>
+        ${action}
     </div>`;
 });
         html += `</div>`;
@@ -4998,6 +5019,7 @@ function _showLibrary(documents, category) {
 }
 
 async function renderDocuments() {
+    if (!(await _demoIntro())) return;
     // IMPORTANT: Uses DOCS_SCRIPT_URL (Gatekeeper) to fetch data
 
     // A visit to Videos may have left thumbnails queued on the video pump.
@@ -5029,6 +5051,10 @@ async function renderDocuments() {
             session: _sessionForDocs()
         });
 
+        // Which card style free users get. Asked fresh each time so an admin change shows at once.
+        const modeAsk = hasFullAccess ? Promise.resolve(false)
+            : _demoApi('demo_config', {}).then(r => !!(r.data && r.data.on)).catch(() => false);
+
         // FETCHING FROM GATEKEEPER URL
         const response = await fetch(DOCS_SCRIPT_URL, {
             method: 'POST',
@@ -5053,6 +5079,7 @@ async function renderDocuments() {
             return;
         }
 
+        _docDemoOn = await modeAsk;
         _showLibrary(documents, null);
 
     } catch (e) {
@@ -5117,6 +5144,7 @@ function openVideoByIndex(i) {
 }
 
 async function renderVideos() {
+    if (!(await _demoIntro())) return;
     const container = document.getElementById("quiz-form");
 
     let skeletonHTML = `
@@ -5518,6 +5546,7 @@ function _mountVideoPlayer(src, title, opts) {
     const rates = [1, 1.25, 1.5, 2, 0.75];
     let rateIdx = 0;
 
+    if (opts.demo) saveEl.style.display = 'none';
     if (opts.savedFull) saveEl.textContent = '✅ Saved offline';
 
     const dur = function () { return isFinite(v.duration) ? v.duration : 0; };
@@ -5710,10 +5739,10 @@ function _mountVideoPlayer(src, title, opts) {
 }
 
 /** Fallback path: play a finished Blob. */
-function _playVideoBlob(blob, title) {
+function _playVideoBlob(blob, title, demo) {
     _vidRelease();
     _vidObjUrl = URL.createObjectURL(blob);
-    _mountVideoPlayer(_vidObjUrl, title, { savedFull: true });
+    _mountVideoPlayer(_vidObjUrl, title, { savedFull: !demo, demo: !!demo });
 }
 
 /** Normal path: stream through the built-in service worker. Returns false when the worker could not be primed. */
@@ -5873,11 +5902,7 @@ async function _vidDownloadThenPlay(fileId, title, sessionPayload, key) {
 // Video access bouncer — same order as documents: instant viewer, local expiry when offline,
 // server check before any saved copy is used, then stream (or download) through the Gatekeeper.
 async function attemptOpenVideo(fileId, title) {
-    if (!hasFullAccess) {
-        showAppNotification("⚠️ Videos are only accessible in Full Access mode.", "warning", 2500);
-        setTimeout(() => { openPaymentModal(); }, 1000);
-        return;
-    }
+    if (!hasFullAccess) return _demoPlayVideo(fileId, title);
 
     const key = 'vid_' + fileId;
     const sessionPayload = { code: userCode, email: userEmail, device_fp: deviceFP || localStorage.getItem('device_fp') || 'unknown' };
@@ -5959,9 +5984,9 @@ async function checkAccessStatus() {
 
 async function verifyCodeFromModal() {
     const userCodeInput = document.getElementById('access-code-input').value.trim();
-    if (!userCodeInput) return alert("Please enter a code.");
-    const userEmailInput = prompt("Enter the Email you used to pay:"); 
-    if (!userEmailInput) return alert("Email required for verification.");
+    if (!userCodeInput) return kaeriAlert("Please enter a code.");
+    const userEmailInput = await kaeriAskEmail("Enter the email you used to pay");
+    if (!userEmailInput) return kaeriAlert("Email required for verification.");
 
     // Generate or retrieve device fingerprint
     deviceFP = localStorage.getItem('device_fp');
@@ -7262,6 +7287,26 @@ function lipilaFetchPrice() {
                 _lipilaPayBtnRender();
             });
     }, 200);
+}
+
+// In-app dialogs. The browser's own boxes are only a fallback if SweetAlert2 did not load.
+function _kDialog(opts) {
+    return Swal.fire(Object.assign({ background: '#1b263b', color: '#e0e6ed', confirmButtonColor: '#007bff',
+        backdrop: 'rgba(13,27,42,0.85)', heightAuto: false }, opts));
+}
+function kaeriConfirm(title, text, okText) {
+    if (typeof Swal === 'undefined') return Promise.resolve(window.confirm(text));
+    return _kDialog({ icon: 'question', title: title, text: text, showCancelButton: true,
+        confirmButtonText: okText || 'Continue', cancelButtonText: 'Cancel' }).then(r => !!r.isConfirmed);
+}
+function kaeriAlert(text) {
+    if (typeof Swal === 'undefined') return Promise.resolve(window.alert(text));
+    return _kDialog({ icon: 'warning', text: text });
+}
+function kaeriAskEmail(text) {
+    if (typeof Swal === 'undefined') return Promise.resolve(window.prompt(text));
+    return _kDialog({ title: text, input: 'email', showCancelButton: true, confirmButtonText: 'Verify' })
+        .then(r => r.isConfirmed ? r.value : null);
 }
 
 function _lipilaAskPriceChange(oldAmt, newAmt, msg) {
@@ -8678,12 +8723,12 @@ function mcqSubBack() {
     }
 }
 
-function mcqSubContinue() {
+async function mcqSubContinue() {
     const unit = mcqSetupState.orderedUnits[mcqSetupState.subScreenIndex];
     const subs = mcqSetupState.selectedSubs[unit];
 
     if (!subs || subs.size === 0) {
-        const proceed = confirm('No sub-topics selected in ' + unit + '.\n\nSkip this unit?');
+        const proceed = await kaeriConfirm('Skip this unit?', 'No sub-topics selected in ' + unit + '.', 'Skip unit');
         if (!proceed) return;
         mcqSetupState.selectedUnits.delete(unit);
         const idx = mcqSetupState.orderedUnits.indexOf(unit);
@@ -12924,8 +12969,8 @@ if (!_IS_SW) (function () {
     }
 
     // ---- updates ----
-    function applyUpdate() {
-        if (inSession() && !window.confirm('You are in the middle of a session. Reload now? Progress in this session may be lost.')) return;
+    async function applyUpdate() {
+        if (inSession() && !(await kaeriConfirm('Reload now?', 'You are in the middle of a session. Progress in this session may be lost.', 'Reload'))) return;
         location.reload();
     }
     function checkUpdate() {
@@ -13104,4 +13149,112 @@ function _goUp() {
     }
     _fcScreen = '';
     _leaveQuiz();          // top of a study mode: back to the term's mode buttons
+}
+
+// ───── FREE DOCUMENT DEMO ─────
+async function _demoApi(action, data) {
+    const r = await fetch(APPS_SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ action: action }, data)) });
+    return r.json();
+}
+function _demoSignIn(fp) {
+    return new Promise(resolve => {
+        const box = document.createElement('div');
+        box.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;padding:20px';
+        const inp = 'width:100%;box-sizing:border-box;padding:10px;margin-bottom:10px;border-radius:8px';
+        box.innerHTML = `<div style="background:#161b22;color:#fff;padding:22px;border-radius:14px;text-align:center;max-width:340px"><h3>Try documents and videos free</h3><p>We email you a code once. Your email and this device are saved to track your free openings.</p><input data-e type="email" placeholder="Your email" autocomplete="email" style="${inp}"><button data-c style="padding:8px 16px;margin-bottom:10px">Send code</button><input data-n inputmode="numeric" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" style="${inp}"><p data-m></p><button data-s disabled style="opacity:.4;padding:10px 24px;margin-right:8px">Submit</button><button data-x>Not now</button></div>`;
+        document.body.appendChild(box);
+        const q = s => box.querySelector(s), email = q('[data-e]'), num = q('[data-n]'), send = q('[data-c]'), submit = q('[data-s]'), msg = q('[data-m]');
+        const done = v => { box.remove(); resolve(v); };
+        const ready = on => { submit.disabled = !on; submit.style.opacity = on ? 1 : .4; };
+        const call = async (action, extra) => {
+            try { return await _demoApi(action, Object.assign({ email: email.value.trim(), code: num.value.trim(), device_fp: fp }, extra)); }
+            catch (e) { return { success: false, message: 'Connection error. Try again.' }; }
+        };
+        q('[data-x]').onclick = () => done(null);
+        email.oninput = () => { num.value = ''; ready(false); msg.textContent = ''; };
+        send.onclick = async () => {
+            send.disabled = true; msg.textContent = 'Sending...';
+            const res = await call('demo_code');
+            msg.textContent = res.success ? 'Code sent. Check your inbox and spam folder.' : res.message;
+            send.disabled = false;
+        };
+        num.oninput = async () => {
+            ready(false);
+            const typed = num.value.trim();
+            if (typed.length !== 6) return;
+            const res = await call('demo_register', { check: true });
+            if (num.value.trim() !== typed) return;
+            msg.textContent = res.success ? '✓ Email verified' : res.message;
+            ready(res.success);
+        };
+        submit.onclick = async () => {
+            ready(false);
+            const res = await call('demo_register');
+            if (!res.success) { msg.textContent = res.message; return; }
+            localStorage.setItem('kaeri_demo', JSON.stringify(res.data)); done(res.data);
+        };
+    });
+}
+// Free demo video: held in memory only (no service worker, no saved copy).
+async function _demoPlayVideo(fileId, title) {
+    const session = await _demoGate(fileId, 'video');
+    if (!session) return;
+    showDocViewerLoading(title);
+    _vidCurrentId = fileId;
+    const text = document.getElementById('doc-loader-text');
+    if (text) text.textContent = 'Downloading video. Keep this window open.';
+    _docAbort = new AbortController();
+    try {
+        const result = await _downloadVideoChunks(fileId, session, _docAbort.signal);
+        if (_vidCurrentId !== fileId) return;
+        if (result && result.success) return _playVideoBlob(result.blob, title, true);
+        closeDocViewer();
+        showAppNotification((result && result.message) || 'Could not load the video.', 'error');
+    } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        closeDocViewer();
+        showAppNotification('⚠️ Connection error. Could not load the video.', 'error');
+    }
+}
+// Free students see the sign-up box before the library loads (only when the admin allows both).
+// Returns false if they left this screen while it was open.
+let _demoSnoozeUntil = 0, _demoIntroBusy = null;
+async function _demoIntro() {
+    if (hasFullAccess || !navigator.onLine || localStorage.getItem('kaeri_demo') || Date.now() < _demoSnoozeUntil) return true;
+    const box = document.getElementById('quiz-form'), term = currentTermKey;
+    if (!box) return true;
+    box.innerHTML = '<p style="text-align:center;padding:20px">Loading…</p>';
+    const mark = box.firstChild;
+    if (!_demoIntroBusy) _demoIntroBusy = (async () => {
+        try {
+            const cfg = (await _demoApi('demo_config', {})).data;
+            if (cfg && cfg.on && !(await _demoSignIn(deviceFP || localStorage.getItem('device_fp') || ''))) _demoSnoozeUntil = Date.now() + 10000;
+        } catch (e) {}   // never block the library
+        _demoIntroBusy = null;
+    })();
+    await _demoIntroBusy;
+    return box.firstChild === mark && currentTermKey === term;
+}
+async function _demoGate(fileId, kind) {
+    try {
+        const cfg = (await _demoApi('demo_config', {})).data;
+        if (!cfg || !cfg.on) { showAppNotification((kind === 'video' ? '⚠️ Videos' : '⚠️ Documents') + ' are only accessible in Full Access mode.', 'warning', 2500); openPaymentModal(); return null; }
+        const fp = deviceFP || localStorage.getItem('device_fp') || '';
+        let me = JSON.parse(localStorage.getItem('kaeri_demo') || 'null') || await _demoSignIn(fp);
+        if (!me) return null;
+        const req = () => ({ email: me.email, token: me.token, device_fp: fp, file_id: fileId, kind: kind });
+        let res = await _demoApi('demo_open', Object.assign(req(), { peek: true }));
+        if (res.data && res.data.code === 'SIGN_IN') {
+            me = await _demoSignIn(fp);
+            if (!me) return null;
+            res = await _demoApi('demo_open', Object.assign(req(), { peek: true }));
+        }
+        if (res.success && !res.data.free) {
+            if (!(await kaeriConfirm('Use a free opening?', 'Opening this uses 1 of your ' + res.data.left + ' free openings.', 'Open'))) return null;
+            res = await _demoApi('demo_open', req());
+        }
+        if (!res.success) { showAppNotification(res.message, 'warning'); if (res.data && res.data.code === 'EXHAUSTED') openPaymentModal(); return null; }
+        showAppNotification('Free demo: ' + res.data.left + ' openings left.', 'info', 2500);
+        return { code: res.data.ticket, email: me.email, device_fp: fp, demo: true };
+    } catch (e) { showAppNotification('Connect to the internet to use the free demo.', 'warning'); return null; }
 }
