@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.27-compact6';
+const KAERI_APP_VERSION = '2026.12.27-signin7';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -13160,37 +13160,65 @@ function _demoSignIn(fp) {
     return new Promise(resolve => {
         const box = document.createElement('div');
         box.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;padding:20px';
-        const inp = 'width:100%;box-sizing:border-box;padding:10px;margin-bottom:10px;border-radius:8px';
-        box.innerHTML = `<div style="background:#161b22;color:#fff;padding:22px;border-radius:14px;text-align:center;max-width:340px"><h3>Try documents and videos free</h3><p>We email you a code once. Your email and this device are saved to track your free openings.</p><input data-e type="email" placeholder="Your email" autocomplete="email" style="${inp}"><button data-c style="padding:8px 16px;margin-bottom:10px">Send code</button><input data-n inputmode="numeric" maxlength="6" placeholder="6-digit code" autocomplete="one-time-code" style="${inp}"><p data-m></p><button data-s disabled style="opacity:.4;padding:10px 24px;margin-right:8px">Submit</button><button data-x>Not now</button></div>`;
+        const inp = 'width:100%;box-sizing:border-box;padding:12px;margin:0 0 14px;border-radius:8px;font:inherit';
+        const btn = 'display:block;width:100%;margin:0;padding:12px;border:0;border-radius:8px;font:inherit;font-weight:bold;color:#fff';
+        box.innerHTML = `<div role="dialog" aria-modal="true" style="position:relative;width:100%;max-width:340px;background:#161b22;color:#fff;padding:44px 22px 22px;border-radius:14px;text-align:center">
+            <button type="button" data-x aria-label="Close" style="position:absolute;top:8px;right:8px;width:40px;height:40px;min-height:0;margin:0;padding:0;border:0;border-radius:50%;background:transparent;box-shadow:none;color:#c3cad6;font-size:28px;line-height:40px;cursor:pointer">&times;</button>
+            <h3>Try documents and videos free</h3>
+            <div data-step1>
+                <p>We email you a code once. Your email and this device are saved to track your free openings.</p>
+                <input data-e type="email" placeholder="Your email" autocomplete="email" style="${inp}">
+                <button type="button" data-c style="${btn}">Send code</button>
+            </div>
+            <div data-step2 style="display:none">
+                <p data-to></p>
+                <input data-n inputmode="numeric" placeholder="6-digit code" autocomplete="one-time-code" style="${inp}">
+            </div>
+            <p data-m role="status" style="min-height:1.4em"></p>
+            <button type="button" data-s disabled style="${btn};display:none">Submit</button>
+        </div>`;
         document.body.appendChild(box);
         const q = s => box.querySelector(s), email = q('[data-e]'), num = q('[data-n]'), send = q('[data-c]'), submit = q('[data-s]'), msg = q('[data-m]');
         const done = v => { box.remove(); resolve(v); };
-        const ready = on => { submit.disabled = !on; submit.style.opacity = on ? 1 : .4; };
+        // green when it can be tapped, grey when it cannot
+        const paint = (b, on) => {
+            b.disabled = !on;
+            b.style.setProperty('background', on ? '#28a745' : '#6c757d', 'important');
+            b.style.cursor = on ? 'pointer' : 'not-allowed';
+        };
+        paint(send, true); paint(submit, false);
         const call = async (action, extra) => {
             try { return await _demoApi(action, Object.assign({ email: email.value.trim(), code: num.value.trim(), device_fp: fp }, extra)); }
             catch (e) { return { success: false, message: 'Connection error. Try again.' }; }
         };
         q('[data-x]').onclick = () => done(null);
-        email.oninput = () => { num.value = ''; ready(false); msg.textContent = ''; };
+        email.oninput = () => { msg.textContent = ''; };
         send.onclick = async () => {
-            send.disabled = true; msg.textContent = 'Sending...';
+            paint(send, false); send.textContent = 'Sending…'; msg.textContent = '';
             const res = await call('demo_code');
-            msg.textContent = res.success ? 'Code sent. Check your inbox and spam folder.' : res.message;
-            send.disabled = false;
+            paint(send, true); send.textContent = 'Send code';
+            if (!res.success) { msg.textContent = res.message; return; }
+            q('[data-step1]').style.display = 'none';
+            q('[data-step2]').style.display = '';
+            submit.style.display = 'block';
+            q('[data-to]').textContent = 'Enter the code sent to ' + email.value.trim() + '. Check your spam folder too.';
+            num.focus();
         };
         num.oninput = async () => {
-            ready(false);
-            const typed = num.value.trim();
+            const typed = num.value.replace(/\D/g, '').slice(0, 6);   // a pasted code may carry spaces
+            num.value = typed;
+            paint(submit, false); msg.textContent = '';
             if (typed.length !== 6) return;
+            msg.textContent = 'Verifying…';
             const res = await call('demo_register', { check: true });
-            if (num.value.trim() !== typed) return;
+            if (num.value !== typed) return;
             msg.textContent = res.success ? '✓ Email verified' : res.message;
-            ready(res.success);
+            paint(submit, !!res.success);
         };
         submit.onclick = async () => {
-            ready(false);
+            paint(submit, false); submit.textContent = 'Please wait…';
             const res = await call('demo_register');
-            if (!res.success) { msg.textContent = res.message; return; }
+            if (!res.success) { msg.textContent = res.message; submit.textContent = 'Submit'; paint(submit, true); return; }
             localStorage.setItem('kaeri_demo', JSON.stringify(res.data)); done(res.data);
         };
     });
