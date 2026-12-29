@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.27-signin7';
+const KAERI_APP_VERSION = '2026.12.29-codestatus1';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
