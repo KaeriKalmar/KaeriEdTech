@@ -401,7 +401,7 @@ const KAERI_CONFIG = {
     gatekeeperUrl:      "https://script.google.com/macros/s/AKfycbwRmBTUA28fwMiL0yQ6hKsurrrJv85XVodn3eNSu_YPh1FNAHfaCVpXgyfQ4iz1cLDDaA/exec",
     
     // 2. AMB-PAY Backend (Payments, Config, Bridge)
-    ambPayUrl:          "https://script.google.com/macros/s/AKfycbzeN2ZWwnBReNQnvu_1GUr6qZMGmTNUi2e7-byJnFtkJRs6st2LyGyAgBKDwaP9jv5S/exec",
+    ambPayUrl:          "https://script.google.com/macros/s/AKfycbwYr_WvR3-14KFVk0jvL1TH31tYSHylrK8cXJoKJOzG2Q65HcRgTxZoRkjE0hBvoN7wJg/exec",
 
     // Ambassador cross-app.
     ambassadorPortalUrl: "AMB-PORTAL.html", 
@@ -7676,6 +7676,23 @@ function handleSubmit() {
     reader.readAsDataURL(file);
 }
 
+/** Current state of an access code in Check Status. Empty if the server sends none. */
+function codeStatusHtml(item) {
+    const info = ({
+        unactivated: ['Unactivated', 'badge-warning', 'Not used yet. Enter this code to activate it.'],
+        active:      ['Active', 'badge-success', 'In use.'],
+        expired:     ['Expired', 'badge-danger', 'Your access period has ended. Please renew.'],
+        revoked:     ['Revoked', 'badge-danger', 'This code is blocked. Please contact support.']
+    })[item.codeStatus];
+    if (!info) return '';
+    const until = item.codeExpiry
+        ? (item.codeStatus === 'active' ? ' Expires ' : item.codeStatus === 'expired' ? ' Expired on ' : '')
+        : '';
+    return `<div style="color:#8899a6;font-size:0.85rem;margin-top:8px;">
+        Code: <span class="badge ${info[1]}">${info[0]}</span> ${info[2]}${until ? until + escapeHtml(item.codeExpiry) + '.' : ''}
+    </div>`;
+}
+
 function checkHistory() {
     if (isChecking) return;
     const email = document.getElementById('checkEmail')?.value.trim();
@@ -7720,6 +7737,7 @@ function checkHistory() {
                                 <i class="fas fa-copy"></i> Copy
                             </button>
                         </div>
+                        ${codeStatusHtml(item)}
                     `;
                 } else if (item.status === 'Failed') {
                     contentHtml = `<div style="color:#8899a6;font-size:0.85rem;margin-top:5px;">${escapeHtml(item.verificationNotes || 'Failed')}</div>`;

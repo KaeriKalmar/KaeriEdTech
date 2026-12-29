@@ -1837,6 +1837,12 @@
     .pill-row { display:flex; gap:12px; flex-wrap:wrap; justify-content:center; }
     .pill-link { display:inline-flex; align-items:center; min-height:40px; padding:8px 18px; border-radius:999px; text-decoration:none; font-weight:700; font-size:.9rem; }
     .pill-amb { border:1px solid var(--brand-success); color:var(--brand-success); }
+    /* Course footer: centred, compact (course view only) */
+    #course-view > .back-button { display:block; width:100%; max-width:320px; margin:20px auto 0; }
+    #course-view > .course-footer { width:100%; max-width:420px; margin:18px auto 0; padding-bottom:72px; gap:12px; }
+    #course-view > .course-footer .pill-row { width:100%; flex-wrap:nowrap; gap:10px; }
+    #course-view > .course-footer .pill-row .pill-link { flex:0 1 auto; justify-content:center; white-space:nowrap; padding:8px 14px; }
+    @media (max-width:439px){ #course-view .wide-label { display:none; } }
     .soft-pitch { text-align:center; margin-top:18px; font-size:.9rem; color:var(--brand-muted); }
     .soft-pitch a { color:var(--brand-mint-alt); font-weight:700; text-decoration:none; }
     .empty-progress { text-align:center; padding:30px 10px; }
@@ -2222,13 +2228,14 @@
       <button onclick="backToMenu()" class="back-button">⬅️ Back to Course Selection</button>
 
       <div class="course-footer">
+        <hr>
         <p style="margin:0; color:var(--brand-muted); font-size:.9em;">Stay connected with us:</p>
         <div class="pill-row">
-          <a class="pill-link" href="https://whatsapp.com/channel/0029VbCc0hEL7UVMs55diC3i" target="_blank" rel="noopener" style="border:1px solid #25D366; color:#25D366;">📢 Official Channel</a>
-          <a class="pill-link" id="footer-group-link" href="https://chat.whatsapp.com/GB4UZVkxgwUGa5R4nqfDMR?mode=hqrc" target="_blank" rel="noopener" style="background:#25D366; color:#fff;">👥 Discussion Group</a>
+          <a class="pill-link" href="https://whatsapp.com/channel/0029VbCc0hEL7UVMs55diC3i" target="_blank" rel="noopener" style="border:1px solid #25D366; color:#25D366;"><span>📢 <span class="wide-label">Official </span>Channel</span></a>
+          <a class="pill-link" id="footer-group-link" href="https://chat.whatsapp.com/GB4UZVkxgwUGa5R4nqfDMR?mode=hqrc" target="_blank" rel="noopener" style="background:#25D366; color:#fff;"><span>👥 <span class="wide-label">Discussion </span>Group</span></a>
         </div>
-        <hr>
         <a data-amb-link class="pill-link pill-amb" href="AMB-PORTAL.html" target="_blank" rel="noopener">🚀 Become an Ambassador →</a>
+        <hr>
         <p class="signoff" style="margin:0;">Kaeri EdTech · Study Smarter. Grow Confident.</p>
       </div>
     </div>
