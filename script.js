@@ -19,7 +19,7 @@
 // RELEASE RULE: change this value, and the matching <meta name="kaeri-app-version"> in index.html,
 // every time ANY app file changes (index.html, script.js, ExamCountdown.js ...). Editing this line also
 // changes script.js, and that is what makes browsers notice that a new service worker exists.
-const KAERI_APP_VERSION = '2026.12.29-codestatus1';
+const KAERI_APP_VERSION = '2026.12.29-codestatus2';
 
 // ============================================================================
 // === VIDEO SERVICE WORKER (merged) ==========================================
@@ -12947,7 +12947,7 @@ if (!_IS_SW) (function () {
             view = { msg: state.help, actions: [{ label: 'Got it', primary: true, run: function () { state.help = ''; render(); } }] };
         } else if (state.update) {
             view = {
-                msg: busy ? 'A new version of Kaeri is ready. Finish what you are doing, then reload.' : 'A new version of Kaeri is ready.',
+                msg: busy ? 'A new version of Kaeri EdTech is ready. Finish what you are doing, then reload.' : 'A new version of Kaeri EdTech is ready.',
                 actions: [
                     { label: 'Later', run: function () { state.update = false; render(); } },
                     { label: 'Reload', primary: true, run: applyUpdate }
@@ -12957,7 +12957,7 @@ if (!_IS_SW) (function () {
             view = { msg: state.net, actions: [] };
         } else if (state.install && !busy) {
             view = {
-                msg: 'Install Kaeri on this device to open it like an app.',
+                msg: 'Install Kaeri EdTech on this device to open it like an app.',
                 actions: [
                     { label: 'Not now', run: function () { snooze(KEY_INSTALL, 14); state.install = false; render(); } },
                     { label: 'Install', primary: true, run: promptInstall }
@@ -13042,11 +13042,11 @@ if (!_IS_SW) (function () {
         const ua = navigator.userAgent;
         let msg;
         if (/FBAN|FBAV|Instagram|Line\/|; wv\)/i.test(ua) || (isIOS() && !/Safari/i.test(ua))) {
-            msg = 'Open Kaeri in Chrome (or Safari on iPhone) first, then tap Download the app again.';
+            msg = 'Open Kaeri EdTech in Chrome (or Safari on iPhone) first, then tap Download the app again.';
         } else if (isIOS()) {
             msg = 'Tap the Share button, then Add to Home Screen.';
         } else if (!/android/i.test(ua) && /firefox/i.test(ua)) {
-            msg = 'Firefox on a computer cannot install apps. Open Kaeri in Chrome or Edge to install it.';
+            msg = 'Firefox on a computer cannot install apps. Open Kaeri EdTech in Chrome or Edge to install it.';
         } else if (!/android/i.test(ua) && /safari/i.test(ua) && !/chrome|chromium|edg|opr/i.test(ua)) {
             msg = 'In Safari, open the File menu and choose Add to Dock.';
         } else if (!/android/i.test(ua)) {
