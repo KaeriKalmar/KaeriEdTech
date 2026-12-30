@@ -2127,6 +2127,7 @@
           <a class="social-link" id="welcome-group-link" href="https://chat.whatsapp.com/GMQdC5pCZJtL7L17QMhdNl?s=sh&p=a&mlu=4" target="_blank" rel="noopener">👥 Group</a>
         </div>
         <p class="signoff">Kaeri EdTech · Study Smarter. Grow Confident.</p>
+        <button type="button" class="kd-link" onclick="kaeriDisclaimer(false)">Disclaimer</button>
       </section>
 
       <!-- PAGE 2a: GEOLOGY YEAR SELECTION -->
@@ -2237,6 +2238,7 @@
         <a data-amb-link class="pill-link pill-amb" href="AMB-PORTAL.html" target="_blank" rel="noopener">🚀 Become an Ambassador →</a>
         <hr>
         <p class="signoff" style="margin:0;">Kaeri EdTech · Study Smarter. Grow Confident.</p>
+        <button type="button" class="kd-link" onclick="kaeriDisclaimer(false)">Disclaimer</button>
       </div>
     </div>
   </div>
@@ -2815,5 +2817,53 @@
 <script src="ExamCountdown.js"></script>
 <script src="ScoreCelebration.js"></script>
 <script src="Advanced_SA.js"></script>
+<style>
+  .kd-link { background:none; border:0; color:#8899a6; text-decoration:underline; font:inherit; font-size:.85rem; cursor:pointer; padding:6px 10px; min-height:0; width:auto; margin:0; }
+  #kd-modal { position:fixed; inset:0; z-index:2147483000; background:rgba(5,10,20,.92); display:none; align-items:center; justify-content:center; padding:14px; box-sizing:border-box; }
+  #kd-modal .kd-card { background:#0d1b2a; color:#e0e6ed; border:1px solid #72efdd; border-radius:14px; width:100%; max-width:520px; max-height:100%; overflow-y:auto; padding:18px; box-sizing:border-box; text-align:left; line-height:1.5; }
+  #kd-modal h2 { color:#72efdd; font-size:1.15rem; margin:0 0 8px; } #kd-modal h3 { font-size:.95rem; margin:12px 0 2px; } #kd-modal p { margin:4px 0; font-size:.9rem; }
+  #kd-modal label { display:flex; gap:8px; align-items:flex-start; margin:14px 0 10px; font-size:.9rem; }
+  #kd-modal .kd-btn { width:100%; margin:6px 0 0; padding:11px; border-radius:8px; border:1px solid #3e506e; background:#1a1a2e; color:#fff; cursor:pointer; font-weight:bold; }
+  #kd-modal #kd-accept { background:#72efdd; color:#0d1b2a; } #kd-modal #kd-accept:disabled { opacity:.45; cursor:default; }
+</style>
+<div id="kd-modal" role="dialog" aria-modal="true" aria-labelledby="kd-title">
+  <div class="kd-card">
+    <h2 id="kd-title">Kaeri EdTech Disclaimer</h2>
+    <p id="kd-summary">Kaeri EdTech is an independent revision platform and is not affiliated with CBU. Its materials support your lectures but do not replace them, may contain errors, and do not guarantee exam results.</p>
+    <button type="button" class="kd-link" id="kd-more">Read full disclaimer</button>
+    <div id="kd-full" hidden><h3>1. Independent platform</h3><p>Kaeri EdTech is an independently developed revision platform that supports students, including students at Copperbelt University (CBU). It is not affiliated with, endorsed by or officially connected to CBU or any other institution or examination authority.</p><h3>2. Educational content</h3><p>Notes, quizzes, questions, essay simulations, flashcards, videos and revision materials may be developed by Kaeri EdTech, generated or adapted for study support, or drawn from appropriately accessible third-party resources. Third-party materials remain the property of their owners.</p><h3>3. Accuracy and results</h3><p>We make reasonable efforts to be accurate, but content may contain errors or be out of date. Check important points against your lectures, course outlines and prescribed textbooks. Kaeri EdTech supplements official teaching and does not guarantee any examination result, grade or progression.</p><h3>4. Subscriptions and access</h3><p>Some resources need a valid subscription or access code, subject to the applicable price, duration and conditions.</p><h3>5. Responsible use</h3><p>Use Kaeri EdTech for your own study. Do not share access codes, or copy, redistribute or sell protected content without permission.</p><h3>6. Limits</h3><p>Uninterrupted or error-free service cannot be guaranteed. Nothing here removes rights or responsibilities that cannot lawfully be excluded.</p></div>
+    <div id="kd-ask">
+      <label><input type="checkbox" id="kd-check"> <span>I have read and agree to the disclaimer.</span></label>
+      <button type="button" class="kd-btn" id="kd-accept" disabled>Accept and continue</button>
+      <button type="button" class="kd-btn" id="kd-later">Not now</button>
+      <p id="kd-note" hidden>You need to accept before using Kaeri EdTech. You can close this tab and come back later.</p>
+    </div>
+    <button type="button" class="kd-btn" id="kd-close">Close</button>
+  </div>
+</div>
+<script>
+(function () {
+  var KEY = 'kaeri_disclaimer_accepted', VERSION = '1';   // raise VERSION to ask everyone again
+  var el = function (id) { return document.getElementById(id); };
+  window.kaeriDisclaimer = function (ask) {
+    el('kd-full').hidden = !!ask; el('kd-summary').hidden = !ask; el('kd-more').hidden = !ask;
+    el('kd-ask').hidden = !ask; el('kd-close').hidden = !!ask;
+    el('kd-modal').style.display = 'flex';
+    el('kd-modal').firstElementChild.scrollTop = 0;
+  };
+  function hide() { el('kd-modal').style.display = 'none'; }
+  el('kd-more').onclick = function () { el('kd-full').hidden = false; this.hidden = true; };
+  el('kd-check').onchange = function () { el('kd-accept').disabled = !this.checked; };
+  el('kd-accept').onclick = function () {
+    try { localStorage.setItem(KEY, VERSION); } catch (e) {}
+    hide();
+  };
+  el('kd-later').onclick = function () { el('kd-note').hidden = false; };
+  el('kd-close').onclick = hide;
+  var seen = null;
+  try { seen = localStorage.getItem(KEY); } catch (e) {}
+  if (seen !== VERSION) window.kaeriDisclaimer(true);
+})();
+</script>
 </body> 
 </html>

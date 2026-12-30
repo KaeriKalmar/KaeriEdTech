@@ -1896,7 +1896,9 @@ function injectDocViewerHTML() {
                 #doc-jump { max-height:70dvh; }
             }
 
-            @media (hover:none) and (pointer:coarse) { #dv-help { display:none; } }
+            @media not all and (hover:hover) and (pointer:fine) { #dv-help { display:none; } }
+            #doc-help.dh-hover { background:transparent; pointer-events:none; align-items:flex-start; justify-content:flex-end; padding-top:52px; }
+            #doc-help.dh-hover .dh-card { pointer-events:auto; box-shadow:0 10px 30px rgba(0,0,0,.6); max-height:calc(100% - 8px); }
             #doc-help { display:none; position:absolute; top:0; left:0; right:0; bottom:0; z-index:20; background:rgba(5,10,20,.94); align-items:center; justify-content:center; padding:12px; box-sizing:border-box; }
             #doc-help .dh-card { background:#0d1b2a; border:1px solid #72efdd; border-radius:12px; padding:16px 20px; max-width:560px; width:100%; max-height:100%; overflow-y:auto; color:#e0e6ed; font-size:.9em; }
             #doc-help h4 { margin:0 0 10px; color:#72efdd; }
@@ -1915,6 +1917,18 @@ function injectDocViewerHTML() {
             #smart-doc-viewer.dv-fs #doc-reader-bar { position:absolute; left:0; right:0; bottom:0; z-index:8; background:rgba(13,27,42,.94) !important; border-top:none !important; transform:translateY(130%); transition:transform .2s ease; }
             #smart-doc-viewer.dv-fs .dv-box.ui-on .dv-head, #smart-doc-viewer.dv-fs .dv-box.ui-on #doc-reader-bar { transform:none; }
             #smart-doc-viewer.dv-fs .dv-box:not(.ui-on) #pdf-canvas-container { cursor:none; }
+
+            /* ---- Reading surface: textured charcoal, white sheets ---- */
+            #smart-doc-viewer #pdf-canvas-container { background-color:#2b2d31; background-image:repeating-linear-gradient(0deg,rgba(255,255,255,.022) 0 1px,transparent 1px 3px),repeating-linear-gradient(90deg,rgba(0,0,0,.09) 0 1px,transparent 1px 4px); }
+            #smart-doc-viewer canvas.doc-page { box-shadow:0 3px 14px rgba(0,0,0,.6); }
+            #smart-doc-viewer.dv-focus #pdf-canvas-container { position:absolute; top:0; left:0; right:0; bottom:0; height:100%; padding:8px; gap:12px; }
+            #smart-doc-viewer.dv-focus .dv-head { position:absolute; top:0; left:0; right:0; z-index:8; background:rgba(13,27,42,.95); transform:translateY(-110%); visibility:hidden; transition:transform .22s ease, visibility .22s; }
+            #smart-doc-viewer.dv-focus #doc-reader-bar { position:absolute; left:0; right:0; bottom:0; z-index:8; background:rgba(13,27,42,.95) !important; transform:translateY(110%); visibility:hidden; transition:transform .22s ease, visibility .22s; }
+            #smart-doc-viewer.dv-focus .dv-box.ui-on .dv-head, #smart-doc-viewer.dv-focus .dv-box.ui-on #doc-reader-bar { transform:none; visibility:visible; }
+            #smart-doc-viewer.dv-focus .dv-foot { display:none; }
+            #smart-doc-viewer.dv-focus #pdf-canvas-container { touch-action:pan-x pan-y; }   /* two fingers zoom the document, not the whole app */
+            #smart-doc-viewer #pdf-canvas-container.kv-paged canvas.doc-page:not(.kv-cur) { display:none; }
+            #smart-doc-viewer #pdf-canvas-container.kv-paged canvas.kv-cur { margin:auto 0; }
 
             /* ---- No printing while a document is open: the browser prints an empty page ---- */
             @media print {
@@ -1967,6 +1981,7 @@ function injectDocViewerHTML() {
                 <div class="dv-actions">
                     <button id="dv-help" class="dv-btn" onclick="docHelpToggle()" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">⌨</button>
                     <button id="dv-fs" class="dv-btn" onclick="docToggleFullscreen()" aria-label="Full screen" title="Full screen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="display:block" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+                    <button id="dv-layout" class="dv-btn" onclick="docToggleLayout()" aria-label="Switch to page by page">⇆ Pages</button>
                     <button class="dv-btn dv-close" onclick="closeDocViewer()">✕ Close</button>
                 </div>
             </div>
@@ -2044,6 +2059,9 @@ function injectDocViewerHTML() {
                         <span><kbd>S</kbd></span><span>Stop reading</span>
                         <span><kbd>+</kbd> / <kbd>-</kbd></span><span>Reading speed faster / slower</span>
                         <span><kbd>F</kbd></span><span>Full screen on / off</span>
+                        <span><kbd>V</kbd></span><span>Switch view: Scroll / Pages</span>
+                        <span><kbd>Z</kbd> / <kbd>X</kbd></span><span>Zoom in / out</span>
+                        <span><kbd>0</kbd></span><span>Zoom back to 100%</span>
                         <span><kbd>?</kbd> / <kbd>H</kbd></span><span>Show / hide this help</span>
                         <span><kbd>Esc</kbd></span><span>Close help, then the page list, then the document</span>
                     </div>
@@ -3107,6 +3125,7 @@ function _docCanvases() {
 
 /** The page nearest the top of the viewer: where "Read aloud" starts from. */
 function _docVisiblePage() {
+    if (_docPaged && _docCanvasFor(_docCur)) return _docCur;
     const c = document.getElementById('pdf-canvas-container');
     const cvs = _docCanvases();
     if (!c || !cvs.length) return 1;
@@ -3118,6 +3137,7 @@ function _docVisiblePage() {
 }
 
 function _docReaderFocusPage(n) {
+    if (_docPaged) _docShowPage(n);
     const c = document.getElementById('pdf-canvas-container');
     const cvs = _docCanvases();
     cvs.forEach(cv => { cv.style.outline = ''; });
@@ -3201,6 +3221,10 @@ function _docReaderInit(numPages) {
 
 /** Reset everything doc-related when a viewer opens or closes. */
 function _docResetUi() {
+    const hp = document.getElementById('doc-help');
+    if (hp) { hp.classList.remove('dh-hover'); hp.style.display = 'none'; }
+    const vw = document.getElementById('smart-doc-viewer');
+    if (vw) { vw.classList.remove('dv-focus'); const bx = vw.querySelector('.dv-box'); if (bx) bx.classList.remove('ui-on'); }
     if (_docAbort) { try { _docAbort.abort(); } catch (e) {} _docAbort = null; }
     _docProgressStop();
     if (_docReader.active) docReaderStop();
@@ -3408,10 +3432,10 @@ function _docApplyZoom() {
 }
 function docZoom(step) {
     if (!_docPdf) return;
-    const i = Math.max(0, Math.min(_DOC_ZOOMS.length - 1, _DOC_ZOOMS.indexOf(_docZoom) + step));
-    if (_DOC_ZOOMS[i] === _docZoom) return;
+    const next = step > 0 ? _DOC_ZOOMS.find(v => v > _docZoom + 0.001) : _DOC_ZOOMS.slice().reverse().find(v => v < _docZoom - 0.001);
+    if (next === undefined) return;
     const page = _docVisiblePage();
-    _docZoom = _DOC_ZOOMS[i];
+    _docZoom = next;
     _docApplyZoom();
     _docCanvases().forEach(cv => { if (cv.dataset.done === '1') cv.dataset.stale = '1'; });
     _docLastPage = page;
@@ -3545,6 +3569,13 @@ function _docPump() {
     if (!c || !_docPdf) return;
     const cvs = _docCanvases();
     if (!cvs.length) return;
+    if (_docPaged) {      // one page on screen: draw it first, then its neighbours
+        [_docCur, _docCur + 1, _docCur - 1].forEach(function (p) {
+            const cv = _docCanvasFor(p);
+            if (cv && (cv.dataset.done !== '1' || cv.dataset.stale === '1')) _docQueue(p);
+        });
+        return;
+    }
     const cr = c.getBoundingClientRect();
     if (cr.height <= 0) return;
     // Scrolled far past the page being drawn: stop it so the page on screen starts now
@@ -3560,6 +3591,7 @@ function _docPump() {
 }
 
 function _docScrollToPage(n, smooth) {
+    if (_docPaged) { _docShowPage(n); return; }
     const c = document.getElementById('pdf-canvas-container');
     const t = _docCanvasFor(n);
     if (!c || !t) return;
@@ -3736,7 +3768,10 @@ let _docRzTimer = 0, _docRzAnchor = 0;
 
 function _docBindViewerEvents() {
     const c = document.getElementById('pdf-canvas-container');
+    const viewer = document.getElementById('smart-doc-viewer');
+    if (viewer) viewer.classList.add('dv-focus');      // tap-to-focus applies to PDF pages only
     _docBindImmersive();
+    if (c) _docApplyLayout(0);          // 0 = just opened: draw nothing until the saved page is known
     if (!c || c._kvBound) return;
     c._kvBound = true;
     try { c.focus({ preventScroll: true }); } catch (e) {}   // so the arrow / PgUp / PgDn / Space keys scroll the document
@@ -3770,7 +3805,8 @@ function _docViewerIsFs() {
     const fe = document.fullscreenElement || document.webkitFullscreenElement;
     return !!(v && fe && fe === v);
 }
-function _docIsImmersive() { return _docIsLandscapeFull() || _docViewerIsFs(); }
+function _docIsImmersive() { const v = document.getElementById('smart-doc-viewer');
+    return _docIsLandscapeFull() || _docViewerIsFs() || !!(v && v.classList.contains('dv-focus')); }
 
 function _docUiShow(on) {
     const box = document.querySelector('#smart-doc-viewer .dv-box');
@@ -3782,11 +3818,13 @@ function _docUiShow(on) {
         const jp = document.getElementById('doc-jump');
         const st = document.getElementById('doc-reader-settings');
         const busy = (jp && jp.style.display === 'flex') || (st && st.style.display === 'block') ||
-                     (document.activeElement && document.activeElement.id === 'dj-input');
+                     (document.activeElement && document.activeElement.id === 'dj-input') ||
+                     (document.getElementById('doc-help') || {style:{}}).style.display === 'flex' ||
+                     (_docReader.active && !ttsPaused);      // keep playback controls while reading aloud
         if (busy) { _docUiTimer = setTimeout(tick, 3000); return; }   // never hide while the page picker / settings are in use
         box.classList.remove('ui-on');
     };
-    _docUiTimer = setTimeout(tick, 4000);
+    _docUiTimer = setTimeout(tick, 3000);
 }
 
 function _docBindImmersive() {
@@ -3800,7 +3838,7 @@ function _docBindImmersive() {
             if (!_docIsImmersive()) return;
             const box = document.querySelector('#smart-doc-viewer .dv-box');
             _docUiShow(!(box && box.classList.contains('ui-on')));
-            if (!_docFsTried && !_docIsFullscreen()) {      // first tap = a real gesture: hide the browser's own bars too
+            if (_docIsLandscapeFull() && !_docFsTried && !_docIsFullscreen()) {      // first tap = a real gesture: hide the browser's own bars too
                 _docFsTried = true;
                 try { const v = document.getElementById('smart-doc-viewer'); const rq = v.requestFullscreen || v.webkitRequestFullscreen; if (rq) { const p = rq.call(v); if (p && p.catch) p.catch(function () {}); } } catch (e) {}
             }
@@ -3822,7 +3860,7 @@ function _docBindImmersive() {
     if (_vw && !_vw._kvEdge) {
         _vw._kvEdge = true;
         _vw.addEventListener('mousemove', function (e) {
-            if (!_docViewerIsFs()) return;
+            if (!_docIsImmersive()) return;
             const box = document.querySelector('#smart-doc-viewer .dv-box');
             if (!box || box.classList.contains('ui-on')) return;
             if (e.clientY < 70 || e.clientY > window.innerHeight - 90) _docUiShow(true);
@@ -3865,9 +3903,48 @@ window.addEventListener('orientationchange', _docOnResize);
 function docHelpToggle() {
     const h = document.getElementById('doc-help');
     if (!h) return;
+    if (h.classList.contains('dh-hover')) { h.classList.remove('dh-hover'); return; }   // clicking a hover preview keeps it open
     const open = h.style.display === 'flex';
     h.style.display = open ? 'none' : 'flex';
     if (open) { const c = document.getElementById('pdf-canvas-container'); try { c && c.focus({ preventScroll: true }); } catch (e) {} }
+}
+
+function docZoomReset() {
+    if (!_docPdf || _docZoom === 1) return;
+    const page = _docVisiblePage();
+    _docZoom = 1;
+    _docApplyZoom();
+    _docCanvases().forEach(cv => { if (cv.dataset.done === '1') cv.dataset.stale = '1'; });
+    _docScrollToPage(page, false);
+    _docPump();
+}
+
+// Hovering the keyboard button previews the guide; it closes when the mouse leaves both
+function _docBindHelpHover() {
+    const b = document.getElementById('dv-help');
+    const h = document.getElementById('doc-help');
+    if (!b || !h || b._kvHover) return;
+    b._kvHover = true;
+    const card = h.querySelector('.dh-card');
+    let t = 0;
+    const show = function () {
+        clearTimeout(t);
+        if (!_docPdf || h.style.display === 'flex') return;
+        h.classList.add('dh-hover');
+        h.style.display = 'flex';
+    };
+    const hide = function () {
+        clearTimeout(t);
+        t = setTimeout(function () {
+            if (!h.classList.contains('dh-hover')) return;
+            h.classList.remove('dh-hover');
+            h.style.display = 'none';
+        }, 350);
+    };
+    b.addEventListener('mouseenter', show);
+    b.addEventListener('mouseleave', hide);
+    card.addEventListener('mouseenter', function () { clearTimeout(t); });
+    card.addEventListener('mouseleave', hide);
 }
 
 function docReaderSpeedStep(dir) {
@@ -3913,6 +3990,10 @@ window.addEventListener('keydown', function (e) {
         case '+': case '=': stop(); docReaderSpeedStep(1); break;
         case '-': case '_': stop(); docReaderSpeedStep(-1); break;
         case 'f': case 'F': stop(); docToggleFullscreen(); break;
+        case 'v': case 'V': stop(); docToggleLayout(); break;
+        case 'z': case 'Z': stop(); docZoom(1); break;
+        case 'x': case 'X': stop(); docZoom(-1); break;
+        case '0': stop(); docZoomReset(); break;
         case '?': case 'h': case 'H': stop(); docHelpToggle(); break;
         default: break;   // arrows up/down, PgUp/PgDn, Space: native scrolling of the focused document
     }
@@ -3970,6 +4051,116 @@ function _docExitFullscreen() {
         else if (!_docIsLandscapeFull()) { _docUiShow(false); }   // back to the normal framed viewer
     });
 });
+
+// ---------- Reading layout: continuous scroll (default) or one page at a time ----------
+var _docPaged = false, _docCur = 1;
+
+function _docShowPage(n) {
+    const c = document.getElementById('pdf-canvas-container');
+    const t = _docCanvasFor(n);
+    if (!c || !t) return;
+    const changed = !t.classList.contains('kv-cur');
+    _docCanvases().forEach(function (cv) { cv.classList.toggle('kv-cur', cv === t); });
+    _docCur = _docLastPage = n;
+    if (changed) { c.scrollTop = 0; c.scrollLeft = 0; }
+    if (_docOpenFileId) try { localStorage.setItem('kaeri_doc_page_' + _docOpenFileId, n); } catch (e) {}
+    _docPump();
+    _docReaderSyncUi();
+}
+
+function _docApplyLayout(page) {
+    const c = document.getElementById('pdf-canvas-container');
+    const b = document.getElementById('dv-layout');
+    if (!c) return;
+    c.classList.toggle('kv-paged', _docPaged);
+    if (b) {
+        b.textContent = _docPaged ? '↕ Scroll' : '⇆ Pages';
+        b.setAttribute('aria-label', _docPaged ? 'Switch to continuous scroll' : 'Switch to page by page');
+    }
+    if (!page) {
+        _docCur = 1;
+        const first = _docCanvasFor(1);
+        if (_docPaged && first) first.classList.add('kv-cur');
+    } else if (_docPaged) _docShowPage(page); else { _docScrollToPage(page, false); _docPump(); }
+    _docBindSwipe(c);
+    _docBindPinch(c);
+    _docBindHelpHover();
+}
+
+// Pinch to any level from 75% to 300%, keeping the spot between the fingers in place
+function _docBindPinch(c) {
+    if (c._kvPinch) return;
+    c._kvPinch = true;
+    let p = null, raf = 0;
+    const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const mid = t => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
+    function apply() {
+        raf = 0;
+        if (!p) return;
+        _docZoom = p.zoom;
+        _docApplyZoom();
+        const r = p.cv.getBoundingClientRect();
+        c.scrollLeft += r.left + p.fx * r.width - p.x;
+        c.scrollTop += r.top + p.fy * r.height - p.y;
+    }
+    c.addEventListener('touchstart', function (e) {
+        if (!_docPdf || e.touches.length !== 2) return;
+        const m = mid(e.touches);
+        const hit = document.elementFromPoint(m.x, m.y);
+        const cv = hit && hit.matches('canvas[data-page]') ? hit : _docCanvasFor(_docVisiblePage());
+        const d = dist(e.touches);
+        if (!cv || !d) return;
+        const r = cv.getBoundingClientRect();
+        _docJump = null;
+        p = { d: d, start: _docZoom, zoom: _docZoom, cv: cv, x: m.x, y: m.y, fx: (m.x - r.left) / r.width, fy: (m.y - r.top) / r.height };
+    }, { passive: true });
+    c.addEventListener('touchmove', function (e) {
+        if (!p || e.touches.length !== 2) return;
+        e.preventDefault();
+        const m = mid(e.touches);
+        p.x = m.x; p.y = m.y;
+        p.zoom = Math.max(0.75, Math.min(3, p.start * dist(e.touches) / p.d));
+        if (!raf) raf = requestAnimationFrame(apply);
+    }, { passive: false });
+    const end = function (e) {
+        if (!p || e.touches.length >= 2) return;
+        if (raf) cancelAnimationFrame(raf);
+        if (p.zoom > 0.94 && p.zoom < 1.08) p.zoom = 1;      // settle on 100% so swiping works again
+        apply();
+        p = null;
+        _docCanvases().forEach(cv => { if (cv.dataset.done === '1') cv.dataset.stale = '1'; });   // redraw sharp
+        _docPump();
+    };
+    c.addEventListener('touchend', end, { passive: true });
+    c.addEventListener('touchcancel', end, { passive: true });
+}
+
+function docToggleLayout() {
+    if (!_docPdf) return;
+    const page = _docVisiblePage();
+    _docJump = null;
+    _docPaged = !_docPaged;
+    _docApplyLayout(page);
+    _docUiShow(true);
+}
+
+// Swipe turns the page only in page mode, with one finger and when not zoomed in
+function _docBindSwipe(c) {
+    if (c._kvSwipe) return;
+    c._kvSwipe = true;
+    let x = 0, y = 0, ok = false;
+    c.addEventListener('touchstart', function (e) {
+        ok = _docPaged && e.touches.length === 1 && _docZoom <= 1 && !(window.visualViewport && window.visualViewport.scale > 1.05);
+        if (ok) { x = e.touches[0].clientX; y = e.touches[0].clientY; }
+    }, { passive: true });
+    c.addEventListener('touchmove', function (e) { if (e.touches.length > 1) ok = false; }, { passive: true });
+    c.addEventListener('touchend', function (e) {
+        if (!ok) return;
+        ok = false;
+        const dx = e.changedTouches[0].clientX - x, dy = e.changedTouches[0].clientY - y;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) docReaderStep(dx < 0 ? 1 : -1);
+    }, { passive: true });
+}
 
 // ── Non-PDF fallback (video, PPTX, Word): Drive preview iframe. Needs internet; not cached. ──
 function loadNonPdfPreview(fileId, title) {
