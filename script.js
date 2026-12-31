@@ -11080,28 +11080,65 @@ function kaeriKitRun(sections, createCard, headText) {
         return out;
     }
 
+    // A section banner never stays behind at the foot of a page
+    function turn(body) {
+        const last = body.lastElementChild;
+        const next = newPage();
+        if (last && last.classList.contains('topic-banner')) next.appendChild(last);
+        return next;
+    }
+
     function split(card, body) {
-        if (!room(body, 220)) body = newPage();
+        if (!room(body, 220)) body = turn(body);
+        const head = card.querySelector('.q-head');
         const pieces = piecesOf(card);
         let part, box, owner;
-        function open() { part = card.cloneNode(false); body.appendChild(part); owner = null; }
+        function open(continued) {
+            part = card.cloneNode(false); body.appendChild(part); owner = null;
+            if (continued && head) {                 // say which question the next page belongs to
+                const h = head.cloneNode(true); h.textContent += ' (continued)'; part.appendChild(h);
+            }
+        }
         function add(a) {
             if (!a.box) { a.nodes.forEach(function (n) { part.appendChild(n); }); owner = null; return; }
             if (owner !== a.box) { box = a.box.cloneNode(false); part.appendChild(box); owner = a.box; }
             a.nodes.forEach(function (n) { box.appendChild(n); });
         }
-        open();
-        pieces.forEach(function (a) {
-            add(a);
-            if (fits(body)) return;
-            a.nodes.forEach(function (n) { n.remove(); });
-            if (a.box && !box.childNodes.length) box.remove();
-            if (!part.childNodes.length) part.remove();
-            if (body.childNodes.length) body = newPage();
-            open(); add(a);
-            // one block taller than a whole page is scaled down rather than cut
-            for (let z = 0.95; !fits(body) && z >= 0.4; z -= 0.05) part.style.zoom = z;
-        });
+        function remove(unit) {
+            unit.forEach(function (a) {
+                a.nodes.forEach(function (n) { n.remove(); });
+            });
+            Array.from(part.children).forEach(function (c) {
+                if (c.matches('.q-text, .ans, .expl') && !c.childNodes.length) c.remove();
+            });
+            owner = null;
+        }
+        // The label, question and start of the answer travel together when one page can hold them
+        const last = pieces.findIndex(function (a) { return a.box && a.box.matches('.ans'); });
+        const units = pieces.slice(last + 1).map(function (a) { return [a]; });
+        if (last >= 0) units.unshift(pieces.slice(0, last + 1));
+        open(false);
+        let placed = 0;
+        while (units.length) {
+            const unit = units.shift();
+            unit.forEach(add);
+            if (fits(body)) { placed++; continue; }
+            remove(unit);
+            const banner = body.querySelector(':scope > .topic-banner:first-child');
+            const others = body.children.length - (banner ? 1 : 0) - (placed ? 0 : 1);
+            if (placed || others > 0) {              // carry on at the top of a new page
+                if (!placed) part.remove();
+                body = turn(body); open(placed > 0); placed = 0;
+                units.unshift(unit);
+            } else if (unit.length > 1) {            // group is taller than a page: break it up
+                units.unshift.apply(units, unit.map(function (a) { return [a]; }));
+            } else {                                 // one block taller than a page is scaled, not cut
+                unit.forEach(add);
+                for (let z = 0.95; !fits(body) && z >= 0.4; z -= 0.05) part.style.zoom = z;
+                if (!fits(body)) console.warn('Block still too tall:', head && head.textContent);
+                placed++;
+            }
+        }
         return body;
     }
 
@@ -11162,7 +11199,7 @@ function kaeriKitRun(sections, createCard, headText) {
     async function start() {
         const fonts = Promise.all(Array.from(document.fonts, function (f) { return f.load().catch(function () {}); }));
         await Promise.race([fonts, new Promise(function (r) { setTimeout(r, 8000); })]);
-        try { build(); }
+        try { build(); await Promise.race([Promise.all(Array.from(document.images, function (m) { return m.decode().catch(function () {}); })), new Promise(function (r) { setTimeout(r, 8000); })]); }
         finally { document.getElementById('kaeri-loading').style.display = 'none'; }
         requestAnimationFrame(function () { requestAnimationFrame(function () { window.print(); }); });
     }
@@ -11292,16 +11329,16 @@ const qrUrl = 'https://quickchart.io/qr?text=' + encodeURIComponent(platformUrl)
     html { -webkit-text-size-adjust:100%; text-size-adjust:100%; }
     .pg-content { display:block; }
     .q-card { margin:0 0 12px; border-color:#b9b9cc; box-shadow:none; color:#1a1a1a; line-height:1.55; }
-    .q-head { font-size:11px; color:color-mix(in srgb, var(--acc) 50%, #000) !important; }
-    .q-text { font-size:15px; font-weight:600; line-height:1.5; }
-    .ans { font-size:14px; line-height:1.55; }
-    .expl { font-size:13.5px; line-height:1.6; background:#fff; color:#1a1a1a; padding:4px 0 2px 12px; }
-    .expl-label { display:block; font-weight:800; font-size:11.5px; color:color-mix(in srgb, var(--acc) 50%, #000) !important; }
+    .q-head { font-size:14px; color:color-mix(in srgb, var(--acc) 50%, #000) !important; }
+    .q-text { font-size:21px; font-weight:600; line-height:1.5; }
+    .ans { font-size:18px; line-height:1.55; }
+    .expl { font-size:17.5px; line-height:1.6; background:#fff; color:#1a1a1a; padding:4px 0 2px 12px; }
+    .expl-label { display:block; font-weight:800; font-size:14px; color:color-mix(in srgb, var(--acc) 50%, #000) !important; }
     .expl h2, .expl h3, .q-text h2, .q-text h3, .ans h2, .ans h3 { color:#111435 !important; font-size:1.05em; margin:8px 0 2px !important; }
     .expl blockquote, .ans blockquote { color:#333 !important; font-style:normal !important; margin:6px 0 !important; border-left-color:var(--acc) !important; }
     .topic-banner { color:#111435; font-size:14px; }
     .banner-parent { font-size:11px; }
-    .kaeri-table { font-size:13px; }
+    .kaeri-table { font-size:16px; }
     .kaeri-table th { color:#111435; }
     .kaeri-table td { color:#1a1a1a; overflow-wrap:break-word; }
 </style>
