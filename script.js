@@ -496,11 +496,7 @@ function payScopeLabel(course, term) {
 }
 
 /** Live demo limit from AppConfig (DemoAttemptLimit). Falls back to the hardcoded default when offline/unset. */
-function getDemoLimit(type) {
-    if (type) {
-        const own = localStorage.getItem(`demo_lim_${type}_${currentTermKey}`) ?? localStorage.getItem('demo_lim_own');
-        if (own !== null && own !== '') return Number(own);
-    }
+function getDemoLimit() {
     const live = SYSTEM_CONFIG && SYSTEM_CONFIG.demoAttemptLimit;
     return (typeof live === 'number' && isFinite(live) && live >= 0) ? live : KAERI_CONFIG.demoAttemptLimit;
 }
@@ -1822,7 +1818,6 @@ async function initializeCourseLogic() {
 
     // Security Check
     await checkAccessStatus();
-    _demoWelcome();
 }
 // ============================================================
 // === 2. UNIVERSAL RENDERING ENGINE (KaTeX) ===
@@ -5215,6 +5210,7 @@ function _showLibrary(documents, category) {
 }
 
 async function renderDocuments() {
+    if (!(await _demoIntro())) return;
     // IMPORTANT: Uses DOCS_SCRIPT_URL (Gatekeeper) to fetch data
 
     // A visit to Videos may have left thumbnails queued on the video pump.
@@ -5339,6 +5335,7 @@ function openVideoByIndex(i) {
 }
 
 async function renderVideos() {
+    if (!(await _demoIntro())) return;
     const container = document.getElementById("quiz-form");
 
     let skeletonHTML = `
@@ -6396,131 +6393,39 @@ function logAnalyticsEvent(actionType, details) {
 // === MODIFIED: Demo Limit Function (Documents bypass) ===
 // ============================================================
 
-// The existing payment window opens underneath; closing this card reveals it.
-function _demoLimitReached(type, info) {
-    _demoRefresh();
-    openPaymentModal();
-    document.getElementById('demo-limit-card')?.remove();
-    const mode = { mcq: 'MCQ', shortAnswer: 'Short Answer', essay: 'Essay Simulation', flashcard: 'Flashcards', video: 'Videos' }[type] || 'Documents';
-    const box = document.createElement('div');
-    box.id = 'demo-limit-card';
-    box.style.cssText = 'position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;padding:20px';
-    box.innerHTML = `<div role="dialog" aria-modal="true" style="width:100%;max-width:340px;max-height:100%;overflow:auto;background:#161b22;color:#fff;padding:22px;border-radius:14px">
-        <h3>🔒 Demo allowance exhausted</h3><p>You have used all your demo attempts for this learning mode.</p>
-        <div data-rows style="background:#242a33;border-radius:10px;padding:6px 14px"></div>
-        <button type="button" data-go style="width:100%;margin:14px 0 8px">Explore subscription options</button>
-        <button type="button" data-x style="width:100%;margin:0;background:transparent">Close</button></div>`;
-    const rows = [['Course', currentCourse], ['Term', currentTerm], ['Learning mode', mode], ['Granted attempts', info.limit],
-        ['Next automatic reset', info.nextReset || 'None scheduled']];
-    rows.forEach(([a, b]) => {
-        const p = document.createElement('p'), l = document.createElement('span'), r = document.createElement('strong');
-        p.style.cssText = 'display:flex;justify-content:space-between;gap:12px';
-        l.textContent = a; r.textContent = b; p.append(l, r); box.querySelector('[data-rows]').append(p);
-    });
-    box.querySelector('[data-go]').onclick = () => box.remove();
-    box.querySelector('[data-x]').onclick = () => { box.remove(); closePaymentModal(); };
-    document.body.append(box);
-}
-
-async function blockDemo(type) {
+function blockDemo(type) {
+    // Documents are always visible (just locked), so don't count attempts
     if (type === 'documents') return false;
-    return !(await _learnUse(type));
-}
-
-// Free attempts are counted by Gatekeeper. localStorage only mirrors the count for display.
-let _learnBusy = false;
-async function _learnUse(type) {
-    if (hasFullAccess) return true;
-    if (!navigator.onLine) { showAppNotification('Connect to the internet to use the free demo.', 'warning'); return false; }
-    if (_learnBusy) return false;
-    _learnBusy = true;
-    const term = currentTermKey, k = `demo_${type}_used_${term}`;
-    try {
-        const cfg = (await _demoApi('demo_config', {})).data;
-        if (!cfg || !cfg.learn) { openPaymentModal(); return false; }
-        const fp = deviceFP || localStorage.getItem('device_fp') || '';
-        let me = JSON.parse(localStorage.getItem('kaeri_demo') || 'null') || await _demoSignIn(fp);
-        if (!me) return false;
-        const req = () => ({ email: me.email, token: me.token, device_fp: fp, mode: type, term: term, carry: Number(localStorage.getItem(k)) || 0 });
-        let res = await _demoApi('demo_use', req());
-        if (res.data && res.data.code === 'SIGN_IN') {
-            me = await _demoSignIn(fp);
-            if (!me) return false;
-            res = await _demoApi('demo_use', req());
-        }
-        if (!res.success) {
-            showAppNotification(res.message, 'warning');
-            if (res.data && res.data.code === 'EXHAUSTED') { localStorage.setItem(k, res.data.limit); localStorage.setItem(`demo_lim_${type}_${term}`, res.data.limit); _demoLimitReached(type, res.data); }
-            return false;
-        }
-        localStorage.setItem(`demo_lim_${type}_${term}`, res.data.limit);
-        localStorage.setItem(k, Math.max(0, res.data.limit - res.data.left));
-        showAppNotification(`Demo Mode: ${res.data.left} attempts remaining.`, 'info', 2000);
-        return term === currentTermKey;
-    } catch (e) {
-        showAppNotification('Could not reach the server. Try again.', 'warning');
-        return false;
-    } finally { _learnBusy = false; }
-}
-
-// Picks up admin resets when the app opens.
-async function _demoRefresh() {
-    try {
-        const me = JSON.parse(localStorage.getItem('kaeri_demo') || 'null');
-        if (!me || !navigator.onLine) return;
-        const res = await _demoApi('demo_status', { email: me.email, token: me.token, device_fp: localStorage.getItem('device_fp') || '' });
-        if (!res.success) return;
-        Object.keys(res.data.usage).forEach(key => {
-            const [type, term] = [key.slice(0, key.indexOf('|')), key.slice(key.indexOf('|') + 1)];
-            localStorage.setItem(`demo_${type}_used_${term}`, res.data.usage[key]);
-            localStorage.setItem(`demo_lim_${type}_${term}`, res.data.limits[key]);
-        });
-        localStorage.setItem('demo_lim_own', res.data.own);
-        _demoBell(res.data.inbox || []);
-    } catch (e) {}
-}
-window.addEventListener('load', _demoRefresh);
-
-// Demo notices inside the app, so they are seen even when email cannot be sent.
-function _demoBell(inbox) {
-    let bell = document.getElementById('demo-bell');
-    if (!bell) {
-        bell = document.createElement('button');
-        bell.id = 'demo-bell';
-        bell.type = 'button';
-        bell.style.cssText = 'position:fixed;left:14px;bottom:calc(84px + env(safe-area-inset-bottom,0px));z-index:9000;width:auto;min-width:48px;height:48px;margin:0;padding:0 12px;border-radius:24px;background:#161b22;color:#fff;border:1px solid #30363d';
-        document.body.append(bell);
+    
+    if (hasFullAccess) return false;
+    
+    const key = `demo_${type}_used_${currentTermKey}`;
+    let attempts = parseInt(localStorage.getItem(key) || "0");
+    const maxAttempts = getDemoLimit();
+    const attemptsLeft = maxAttempts - attempts;
+    
+    if (attempts < maxAttempts) {
+        showAppNotification(`Demo Mode: ${attemptsLeft} attempts remaining.`, "info", 2000);
     }
-    const unread = inbox.filter(n => n.t > Number(localStorage.getItem('kaeri_demo_seen') || 0)).length;
-    bell.textContent = unread ? `🔔 ${unread}` : '🔔';
-    bell.setAttribute('aria-label', `Notifications, ${unread} unread`);
-    bell.onclick = () => {
-        const box = document.createElement('div');
-        box.style.cssText = 'position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;padding:20px';
-        const panel = document.createElement('div');
-        panel.style.cssText = 'width:100%;max-width:360px;max-height:100%;overflow:auto;background:#161b22;color:#fff;padding:20px;border-radius:14px';
-        const add = (tag, text, css) => { const el = document.createElement(tag); el.textContent = text; if (css) el.style.cssText = css; panel.append(el); return el; };
-        add('h3', 'Notifications');
-        if (!inbox.length) add('p', 'No notifications yet.');
-        inbox.forEach(n => {
-            add('h4', n.title, 'border-top:1px solid #30363d;padding-top:10px');
-            add('small', new Date(n.t).toLocaleString());
-            add('p', n.text);
-            n.rows.forEach(r => add('p', r.join('\n'), 'white-space:pre-line;font-size:.9em'));
-        });
-        add('button', 'Close', 'width:100%').onclick = () => box.remove();
-        box.append(panel);
-        document.body.append(box);
-        localStorage.setItem('kaeri_demo_seen', String(Date.now()));
-        bell.textContent = '🔔';
-    };
+    
+    if (attempts >= maxAttempts) {
+        showAppNotification(`Demo limit reached. Unlock Full Access!`, "warning");
+        openPaymentModal(); 
+        return true;
+    }
+    
+    localStorage.setItem(key, attempts + 1);
+    return false;
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) _demoRefresh(); });
 
 // ── Peek: has this term's demo budget for `type` any charges left? ──
 // Does NOT modify storage, does NOT notify.
 function canUseDemo(type) {
-    return true;   // the server decides when the attempt is charged
+    if (type === 'documents') return true;
+    if (hasFullAccess) return true;
+    const key = `demo_${type}_used_${currentTermKey}`;
+    const attempts = parseInt(localStorage.getItem(key) || "0");
+    return attempts < getDemoLimit();
 }
 
 // ── Charge: consume one attempt and notify the user. ──
@@ -8264,7 +8169,7 @@ function _escInline(s) {
 function _demoAttemptsLeft() {
     const key = 'demo_mcq_used_' + currentTermKey;
     const used = parseInt(localStorage.getItem(key) || '0');
-    return Math.max(0, getDemoLimit('mcq') - used);
+    return Math.max(0, getDemoLimit() - used);
 }
 
 // ────────────────────────────────────────────────────────────
@@ -8346,7 +8251,7 @@ function renderCustomMcq() {
 
 // Quick Quiz = 10 random questions from the student's accessible pool,
 // built by the existing quiz engine (same access/demo-charge rules as Start).
-async function startQuickMcq() {
+function startQuickMcq() {
     if (!currentMcqData || currentMcqData.length === 0) {
         showAppNotification('⚠️ No questions available yet', 'warning');
         return;
@@ -8359,7 +8264,7 @@ async function startQuickMcq() {
             openPaymentModal();
             return;
         }
-        if (!(await _learnUse('mcq'))) return;
+        consumeDemoAttempt('mcq');
     }
 
     const tree = buildMcqTopicIndex(currentMcqData);
@@ -8673,7 +8578,7 @@ function _updateDemoMcqSummary() {
     btn.textContent = '▶️ Start ' + runCount + '-question quiz';
 }
 
-async function startDemoSubTopicMcq() {
+function startDemoSubTopicMcq() {
     const unit = _demoMcqState.selectedUnit;
     const set  = unit ? _demoMcqState.selectedSubsByUnit[unit] : null;
 
@@ -8689,7 +8594,7 @@ async function startDemoSubTopicMcq() {
             openPaymentModal();
             return;
         }
-        if (!(await _learnUse('mcq'))) return;
+        consumeDemoAttempt('mcq');
     }
 
     const tree = buildMcqTopicIndex(currentMcqData);
@@ -9247,13 +9152,13 @@ function startSelectedMcq() {
 // ────────────────────────────────────────────────────────────
 // ── Short Answer entry (demo contract unchanged) ────────────
 // ────────────────────────────────────────────────────────────
-async function renderShortAnswers() {
+function renderShortAnswers() {
     if (!currentShortData || currentShortData.length === 0) {
         showAppNotification('No short answer questions for this term.', 'info', 2000);
         return;
     }
     if (!hasFullAccess) {
-        if ((await blockDemo('shortAnswer'))) return;
+        if (blockDemo('shortAnswer')) return;
         startActualShortAnswer(10);
         return;
     }
@@ -9603,8 +9508,8 @@ function attemptStartEssay(index) {
 }
 
 // Single, atomic charge → then run (picker tap and retry share this path).
-async function confirmStartEssay(index) {
-    if ((await blockDemo('essay'))) return;
+function confirmStartEssay(index) {
+    if (blockDemo('essay')) return;
     startSpecificEssay(index);
 }
 
@@ -9950,7 +9855,7 @@ function clearMcqWrongPool() {
     } catch (e) {}
 }
 
-async function startWrongPoolQuiz() {
+function startWrongPoolQuiz() {
     const pool = getMcqWrongPool();
     if (!pool.length) {
         showAppNotification('🎉 Nothing to fix. Try new questions!', 'success', 2500);
@@ -9963,7 +9868,7 @@ async function startWrongPoolQuiz() {
             openPaymentModal();
             return;
         }
-        if (!(await _learnUse('mcq'))) return;
+        consumeDemoAttempt('mcq');
     }
     const container = document.getElementById('quiz-form');
     if (container) container.innerHTML = '';
@@ -10270,8 +10175,8 @@ function _fcBadges(s) {
     return box;
 }
 
-async function _fcStartSrs(topic) {
-    if ((await blockDemo('flashcard'))) return;
+function _fcStartSrs(topic) {
+    if (blockDemo('flashcard')) return;
     startFlashcards(topic, 'srs');
 }
 
@@ -10298,9 +10203,9 @@ function _fcSummary(total, items) {
         const txt = due ? '▶ Review ' + next.st.due + ' due · ' + next.sub.child
             : (open ? '▶ Continue ' : '▶ Start ') + next.sub.child;
         const cta = _fcEl('div', 'fc-cta', txt);
-        _fcActivate(cta, async function () {
+        _fcActivate(cta, function () {
             if (!saved) return _fcStartSrs(next.sub.full);
-            if (!(await blockDemo('flashcard'))) startFlashcards(next.sub.full, saved.mode, true);
+            if (!blockDemo('flashcard')) startFlashcards(next.sub.full, saved.mode, true);
         });
         box.appendChild(cta);
     } else {
@@ -10459,8 +10364,8 @@ function renderFlashcardSubtopics(parent) {
     container.appendChild(wrap);
 }
 
-async function attemptStartFlashcard(topic) {
-    if ((await blockDemo('flashcard'))) return;
+function attemptStartFlashcard(topic) {
+    if (blockDemo('flashcard')) return;
     showFlashcardModeSelection(topic);
 }
 
@@ -13429,7 +13334,7 @@ let _fcScreen = '', _fcFrom = 'list';
     tag('startFlashcards', function () { if (_fcScreen !== 'session') _fcFrom = _fcScreen; _fcScreen = 'session'; });
 })();
 
-async function _fcReadNext(topic) { if (!(await blockDemo('flashcard'))) startFlashcards(topic, 'linear'); }
+function _fcReadNext(topic) { if (!blockDemo('flashcard')) startFlashcards(topic, 'linear'); }
 function _fcBackToList() { renderFlashcardSubtopics(_topicParent(currentFlashcardTopic)); }
 
 function _goUp() {
@@ -13468,7 +13373,7 @@ function _demoSignIn(fp) {
         const btn = 'display:block;width:100%;margin:0;padding:12px;border:0;border-radius:8px;font:inherit;font-weight:bold;color:#fff';
         box.innerHTML = `<div role="dialog" aria-modal="true" style="position:relative;width:100%;max-width:340px;background:#161b22;color:#fff;padding:44px 22px 22px;border-radius:14px;text-align:center">
             <button type="button" data-x aria-label="Close" style="position:absolute;top:8px;right:8px;width:40px;height:40px;min-height:0;margin:0;padding:0;border:0;border-radius:50%;background:transparent;box-shadow:none;color:#c3cad6;font-size:28px;line-height:40px;cursor:pointer">&times;</button>
-            <h3>Try Kaeri free</h3>
+            <h3>Try documents and videos free</h3>
             <div data-step1>
                 <p>We email you a code once. Your email and this device are saved to track your free openings.</p>
                 <input data-e type="email" placeholder="Your email" autocomplete="email" style="${inp}">
@@ -13478,7 +13383,6 @@ function _demoSignIn(fp) {
                 <p data-to></p>
                 <input data-n inputmode="numeric" placeholder="6-digit code" autocomplete="one-time-code" style="${inp}">
             </div>
-            <div data-g style="display:flex;justify-content:center;flex-direction:column;align-items:center;margin-top:14px"></div>
             <p data-m role="status" style="min-height:1.4em"></p>
             <button type="button" data-s disabled style="${btn};display:none">Submit</button>
         </div>`;
@@ -13492,7 +13396,6 @@ function _demoSignIn(fp) {
             b.style.cursor = on ? 'pointer' : 'not-allowed';
         };
         paint(send, true); paint(submit, false);
-        _demoGoogle(q('[data-g]'), fp, msg, done);
         const call = async (action, extra) => {
             try { return await _demoApi(action, Object.assign({ email: email.value.trim(), code: num.value.trim(), device_fp: fp }, extra)); }
             catch (e) { return { success: false, message: 'Connection error. Try again.' }; }
@@ -13503,7 +13406,7 @@ function _demoSignIn(fp) {
             paint(send, false); send.textContent = 'Sending…'; msg.textContent = '';
             const res = await call('demo_code');
             paint(send, true); send.textContent = 'Send code';
-            if (!res.success) { msg.textContent = res.message + (q('[data-g]').childElementCount ? ' You can continue with Google instead.' : ''); return; }
+            if (!res.success) { msg.textContent = res.message; return; }
             q('[data-step1]').style.display = 'none';
             q('[data-step2]').style.display = '';
             submit.style.display = 'block';
@@ -13529,32 +13432,6 @@ function _demoSignIn(fp) {
         };
     });
 }
-// Shows the Google button when GoogleClientId is set in AppConfig.
-async function _demoGoogle(slot, fp, msg, done) {
-    try {
-        const id = (await _demoApi('demo_config', {})).data.google;
-        if (!id) return;
-        if (!window.google?.accounts?.id) await new Promise((ok, no) => {
-            const s = document.createElement('script');
-            s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = no;
-            document.head.append(s);
-        });
-        if (!slot.isConnected) return;
-        google.accounts.id.initialize({ client_id: id, callback: async r => {
-            msg.textContent = 'Signing in…';
-            try {
-                const res = await _demoApi('demo_google', { credential: r.credential, device_fp: fp });
-                if (!res.success) { msg.textContent = res.message; return; }
-                localStorage.setItem('kaeri_demo', JSON.stringify(res.data)); done(res.data);
-            } catch (e) { msg.textContent = 'Connection error. Try again.'; }
-        } });
-        const or = document.createElement('p'), btn = document.createElement('div');
-        or.textContent = 'or';
-        slot.append(or, btn);
-        google.accounts.id.renderButton(btn, { theme: 'outline', size: 'large', text: 'continue_with', width: 260 });
-    } catch (e) {}   // the email code still works
-}
-
 // Free demo video: held in memory only (no service worker, no saved copy).
 async function _demoPlayVideo(fileId, title) {
     const session = await _demoGate(fileId, 'video');
@@ -13576,21 +13453,29 @@ async function _demoPlayVideo(fileId, title) {
         showAppNotification('⚠️ Connection error. Could not load the video.', 'error');
     }
 }
-// Asked once, on the screen after a term is chosen. A saved sign-in is never asked again.
-let _demoAsking = false;
-async function _demoWelcome() {
-    if (hasFullAccess || _demoAsking || !navigator.onLine || localStorage.getItem('kaeri_demo')) return;
-    _demoAsking = true;
-    try {
-        const cfg = (await _demoApi('demo_config', {})).data;
-        if (cfg && (cfg.on || cfg.video || cfg.learn)) { await _demoSignIn(deviceFP || localStorage.getItem('device_fp') || ''); _demoRefresh(); }
-    } catch (e) {}   // never blocks the term screen
-    _demoAsking = false;
+// Free students see the sign-up box before the library loads (only when the admin allows both).
+// Returns false if they left this screen while it was open.
+let _demoSnoozeUntil = 0, _demoIntroBusy = null;
+async function _demoIntro() {
+    if (hasFullAccess || !navigator.onLine || localStorage.getItem('kaeri_demo') || Date.now() < _demoSnoozeUntil) return true;
+    const box = document.getElementById('quiz-form'), term = currentTermKey;
+    if (!box) return true;
+    box.innerHTML = '<p style="text-align:center;padding:20px">Loading…</p>';
+    const mark = box.firstChild;
+    if (!_demoIntroBusy) _demoIntroBusy = (async () => {
+        try {
+            const cfg = (await _demoApi('demo_config', {})).data;
+            if (cfg && cfg.on && !(await _demoSignIn(deviceFP || localStorage.getItem('device_fp') || ''))) _demoSnoozeUntil = Date.now() + 10000;
+        } catch (e) {}   // never block the library
+        _demoIntroBusy = null;
+    })();
+    await _demoIntroBusy;
+    return box.firstChild === mark && currentTermKey === term;
 }
 async function _demoGate(fileId, kind) {
     try {
         const cfg = (await _demoApi('demo_config', {})).data;
-        if (!cfg || !(kind === 'video' ? cfg.video : cfg.on)) { showAppNotification((kind === 'video' ? '⚠️ Videos' : '⚠️ Documents') + ' are only accessible in Full Access mode.', 'warning', 2500); openPaymentModal(); return null; }
+        if (!cfg || !cfg.on) { showAppNotification((kind === 'video' ? '⚠️ Videos' : '⚠️ Documents') + ' are only accessible in Full Access mode.', 'warning', 2500); openPaymentModal(); return null; }
         const fp = deviceFP || localStorage.getItem('device_fp') || '';
         let me = JSON.parse(localStorage.getItem('kaeri_demo') || 'null') || await _demoSignIn(fp);
         if (!me) return null;
@@ -13605,7 +13490,7 @@ async function _demoGate(fileId, kind) {
             if (!(await kaeriConfirm('Use a free opening?', 'Opening this uses 1 of your ' + res.data.left + ' free openings.', 'Open'))) return null;
             res = await _demoApi('demo_open', req());
         }
-        if (!res.success) { showAppNotification(res.message, 'warning'); if (res.data && res.data.code === 'EXHAUSTED') _demoLimitReached(kind, res.data); return null; }
+        if (!res.success) { showAppNotification(res.message, 'warning'); if (res.data && res.data.code === 'EXHAUSTED') openPaymentModal(); return null; }
         showAppNotification('Free demo: ' + res.data.left + ' openings left.', 'info', 2500);
         return { code: res.data.ticket, email: me.email, device_fp: fp, demo: true };
     } catch (e) { showAppNotification('Connect to the internet to use the free demo.', 'warning'); return null; }
