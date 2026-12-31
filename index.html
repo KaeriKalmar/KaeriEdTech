@@ -8,7 +8,7 @@
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="#0d1b2a">
   <meta name="application-name" content="Kaeri EdTech">
-  <meta name="kaeri-app-version" content="2026.12.29-codestatus2">
+  <meta name="kaeri-app-version" content="2026.12.30-privacy1">
   <link rel="manifest" href="manifest.json">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -2127,7 +2127,7 @@
           <a class="social-link" id="welcome-group-link" href="https://chat.whatsapp.com/GMQdC5pCZJtL7L17QMhdNl?s=sh&p=a&mlu=4" target="_blank" rel="noopener">👥 Group</a>
         </div>
         <p class="signoff">Kaeri EdTech · Study Smarter. Grow Confident.</p>
-        <button type="button" class="kd-link" onclick="kaeriDisclaimer(false)">Disclaimer</button>
+        <button type="button" class="kd-link" onclick="kaeriDisclaimer(false)">Disclaimer</button><button type="button" class="kd-link" onclick="kaeriPrivacy()">Privacy Notice</button>
       </section>
 
       <!-- PAGE 2a: GEOLOGY YEAR SELECTION -->
@@ -2238,7 +2238,7 @@
         <a data-amb-link class="pill-link pill-amb" href="AMB-PORTAL.html" target="_blank" rel="noopener">🚀 Become an Ambassador →</a>
         <hr>
         <p class="signoff" style="margin:0;">Kaeri EdTech · Study Smarter. Grow Confident.</p>
-        <button type="button" class="kd-link" onclick="kaeriDisclaimer(false)">Disclaimer</button>
+        <button type="button" class="kd-link" onclick="kaeriDisclaimer(false)">Disclaimer</button><button type="button" class="kd-link" onclick="kaeriPrivacy()">Privacy Notice</button>
       </div>
     </div>
   </div>
@@ -2822,6 +2822,7 @@
   #kd-modal { position:fixed; inset:0; z-index:2147483000; background:rgba(5,10,20,.92); display:none; align-items:center; justify-content:center; padding:14px; box-sizing:border-box; }
   #kd-modal .kd-card { background:#0d1b2a; color:#e0e6ed; border:1px solid #72efdd; border-radius:14px; width:100%; max-width:520px; max-height:100%; overflow-y:auto; padding:18px; box-sizing:border-box; text-align:left; line-height:1.5; }
   #kd-modal h2 { color:#72efdd; font-size:1.15rem; margin:0 0 8px; } #kd-modal h3 { font-size:.95rem; margin:12px 0 2px; } #kd-modal p { margin:4px 0; font-size:.9rem; }
+  #kd-modal ul { margin:4px 0; padding-left:18px; font-size:.9rem; text-align:left; }
   #kd-modal label { display:flex; gap:8px; align-items:flex-start; margin:14px 0 10px; font-size:.9rem; }
   #kd-modal .kd-btn { width:100%; margin:6px 0 0; padding:11px; border-radius:8px; border:1px solid #3e506e; background:#1a1a2e; color:#fff; cursor:pointer; font-weight:bold; }
   #kd-modal #kd-accept { background:#72efdd; color:#0d1b2a; } #kd-modal #kd-accept:disabled { opacity:.45; cursor:default; }
@@ -2829,23 +2830,28 @@
 <div id="kd-modal" role="dialog" aria-modal="true" aria-labelledby="kd-title">
   <div class="kd-card">
     <h2 id="kd-title">Kaeri EdTech Disclaimer</h2>
-    <p id="kd-summary">Kaeri EdTech is an independent revision platform and is not affiliated with CBU. Its materials support your lectures but do not replace them, may contain errors, and do not guarantee exam results.</p>
+    <p id="kd-summary">Kaeri EdTech is an independent revision platform and is not affiliated with CBU. Its materials support your studies but do not replace them, may contain errors, and do not guarantee exam results. Paid access is limited and does not make the materials yours to share or sell.</p>
     <button type="button" class="kd-link" id="kd-more">Read full disclaimer</button>
-    <div id="kd-full" hidden><h3>1. Independent platform</h3><p>Kaeri EdTech is an independently developed revision platform that supports students, including students at Copperbelt University (CBU). It is not affiliated with, endorsed by or officially connected to CBU or any other institution or examination authority.</p><h3>2. Educational content</h3><p>Notes, quizzes, questions, essay simulations, flashcards, videos and revision materials may be developed by Kaeri EdTech, generated or adapted for study support, or drawn from appropriately accessible third-party resources. Third-party materials remain the property of their owners.</p><h3>3. Accuracy and results</h3><p>We make reasonable efforts to be accurate, but content may contain errors or be out of date. Check important points against your lectures, course outlines and prescribed textbooks. Kaeri EdTech supplements official teaching and does not guarantee any examination result, grade or progression.</p><h3>4. Subscriptions and access</h3><p>Some resources need a valid subscription or access code, subject to the applicable price, duration and conditions.</p><h3>5. Responsible use</h3><p>Use Kaeri EdTech for your own study. Do not share access codes, or copy, redistribute or sell protected content without permission.</p><h3>6. Limits</h3><p>Uninterrupted or error-free service cannot be guaranteed. Nothing here removes rights or responsibilities that cannot lawfully be excluded.</p></div>
+    <div id="kd-full" hidden><h3>1. Independent educational platform</h3><p>Kaeri EdTech is independently developed and operated. It is not owned, operated, endorsed by or officially affiliated with Copperbelt University (CBU) or any other institution or examination authority. References to CBU, its programmes and courses only identify the students and subjects our resources support.</p><h3>2. Educational purpose and content accuracy</h3><p>Notes, MCQs, flashcards, short-answer questions, essay simulations, videos and other materials are aids for revision, practice and understanding. They may be developed by Kaeri EdTech, generated or adapted for study support, or drawn from appropriately accessible third-party resources. We aim to make them useful and accurate, but they may contain errors or omissions, be out of date, or differ from your lecturer’s approach.</p><h3>3. Academic responsibility and no guaranteed results</h3><p>Our resources do not replace lectures, prescribed textbooks, lecturer guidance, official course materials or your own study. Check important points against these and follow your university’s official requirements. You are responsible for your academic decisions. We do not guarantee any pass, grade, distinction or progression.</p><h3>4. Intellectual property and acceptable use</h3><p>Access does not give you ownership or copyright. Third-party materials remain the property of their owners. Do not share, resell, copy, republish or commercially exploit protected materials without permission. Keep your login details and access codes to yourself and do not try to bypass access restrictions. Misuse may lead to access being restricted or revoked.</p><h3>5. Subscriptions, payments and digital access</h3><p>Some resources need a paid subscription or access code. What you can open depends on the course, term or plan you buy. Access lasts for a limited period counted from the first activation of the code, is linked to the email used to activate it and works on a limited number of devices. Payment confirmation and activation may take time. Contact support about payment or refund problems.</p><h3>6. Platform availability and limitation of liability</h3><p>The platform may be interrupted by maintenance, faults, poor internet, device limitations or third-party services. We make reasonable efforts to maintain it but cannot promise uninterrupted or error-free service. Nothing here removes rights or responsibilities that cannot lawfully be excluded.</p></div>
+    <div id="kd-priv" hidden><p><em>Last updated 30 December 2026</em></p><p>This notice explains what information Kaeri EdTech collects, why, and who handles it. Kaeri EdTech is an independent revision platform, not affiliated with Copperbelt University. Contact us at <a href="mailto:kaeriedtech@gmail.com" style="color:#72efdd">kaeriedtech@gmail.com</a>.</p><h3>What we collect</h3><ul><li><strong>Identity and contact:</strong> name, email address and mobile number, for payment, access and ambassador registration.</li><li><strong>Study selection:</strong> course and term.</li><li><strong>Payment:</strong> amount, transaction reference, status and, for manual payments, your payment screenshot.</li><li><strong>Access:</strong> access code, activation and expiry dates and devices used.</li><li><strong>Device identifier:</strong> a label made from your browser and device description plus a random string.</li><li><strong>Activity:</strong> documents and videos opened, quizzes, essays and flashcards used, some scores and access problems, including in the free preview.</li><li><strong>Referrals and ambassadors:</strong> ambassador ID, referred email, commissions and payouts.</li></ul><p>Activity records are linked to your email address when you have entered it. We never ask for your mobile money PIN. Do not send it to anyone, including us.</p><p>The app also saves information on your device, such as your email, access codes, progress, settings and offline documents. Clearing the app’s site data removes it from your device, not from our records.</p><h3>Why we use it</h3><ul><li>To verify payments and prevent duplicate or false submissions.</li><li>To issue access codes, apply course, term and device limits, and detect account sharing.</li><li>To send receipts, codes, payment results and support messages.</li><li>To run the ambassador programme.</li><li>To keep the service secure and improve our materials.</li></ul><p>Payment and access details are needed to buy and use a subscription; without them we cannot provide it.</p><h3>Who handles it</h3><ul><li><strong>Kaeri EdTech administrators:</strong> review payments, manage access and give support.</li><li><strong>Google:</strong> runs our system, stores records, documents and payment screenshots, sends email and serves fonts.</li><li><strong>Lipila and your mobile money provider:</strong> process mobile money payments.</li><li><strong>GitHub Pages, jsDelivr and cdnjs:</strong> deliver the app’s files and can see technical data such as your IP address.</li><li><strong>WhatsApp:</strong> only if you choose to contact us or join a group.</li></ul><p>Some of these providers store or process information outside Zambia. We do not sell your information or use it for advertising. Ambassadors who choose to appear publicly are listed with a shortened name and their referral counts.</p><h3>How long we keep it</h3><p>We do not yet have fixed deletion periods. Records stay until we remove them. You can ask us to delete yours, although we may need to keep some, such as payment records, where the law requires it.</p><h3>Your rights</h3><p>Under Zambia’s Data Protection Act, 2021 you can ask to see, correct or delete your information, object to or restrict its use, and receive a copy. Email <a href="mailto:kaeriedtech@gmail.com" style="color:#72efdd">kaeriedtech@gmail.com</a>. You may also complain to the Data Protection Commissioner.</p><h3>Under 18</h3><p>If you are under 18, a parent or guardian must agree before you give us your information.</p><h3>Changes</h3><p>We will update this notice and its date when our practices change.</p></div>
     <div id="kd-ask">
       <label><input type="checkbox" id="kd-check"> <span>I have read and agree to the disclaimer.</span></label>
       <button type="button" class="kd-btn" id="kd-accept" disabled>Accept and continue</button>
-      <button type="button" class="kd-btn" id="kd-later">Not now</button>
-      <p id="kd-note" hidden>You need to accept before using Kaeri EdTech. You can close this tab and come back later.</p>
     </div>
     <button type="button" class="kd-btn" id="kd-close">Close</button>
   </div>
 </div>
 <script>
 (function () {
-  var KEY = 'kaeri_disclaimer_accepted', VERSION = '1';   // raise VERSION to ask everyone again
+  var KEY = 'kaeri_disclaimer_accepted', VERSION = '2';   // raise VERSION to ask everyone again
   var el = function (id) { return document.getElementById(id); };
+  window.kaeriPrivacy = function () {
+    window.kaeriDisclaimer(false);
+    el('kd-title').textContent = 'Kaeri EdTech Privacy Notice';
+    el('kd-full').hidden = true; el('kd-priv').hidden = false;
+  };
   window.kaeriDisclaimer = function (ask) {
+    el('kd-title').textContent = 'Kaeri EdTech Disclaimer'; el('kd-priv').hidden = true;
     el('kd-full').hidden = !!ask; el('kd-summary').hidden = !ask; el('kd-more').hidden = !ask;
     el('kd-ask').hidden = !ask; el('kd-close').hidden = !!ask;
     el('kd-modal').style.display = 'flex';
@@ -2858,7 +2864,6 @@
     try { localStorage.setItem(KEY, VERSION); } catch (e) {}
     hide();
   };
-  el('kd-later').onclick = function () { el('kd-note').hidden = false; };
   el('kd-close').onclick = hide;
   var seen = null;
   try { seen = localStorage.getItem(KEY); } catch (e) {}
